@@ -1,0 +1,227 @@
+package com.zikr.ring.logic
+
+import com.zikr.ring.ble.ConnState
+import com.zikr.ring.ble.Frame
+import com.zikr.ring.ble.Protocol
+import com.zikr.ring.ble.Protocol.Cmd
+import com.zikr.ring.ble.RingConnection
+import com.zikr.ring.data.AppDb
+import com.zikr.ring.data.CountLog
+import com.zikr.ring.data.DayStateRow
+import com.zikr.ring.data.Prefs
+import com.zikr.ring.data.RingLog
+import com.zikr.ring.data.Zikr
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.Duration
+import java.time.LocalDate
+import java.time.ZonedDateTime
+
+data class HomeState(
+    val plan: List<PlanItem> = emptyList(),
+    val day: DayState = DayState(date = today()),
+    val synced: Boolean = false,
+)
+
+/**
+ * Applies the daily plan to what the ring reports (behaviour A and B of the spec).
+ * The ring is never written before we have seen its current count after a connect,
+ * so counts made while the phone was away are not overwritten.
+ */
+class ZikrEngine(
+    private val db: AppDb,
+    private val prefs: Prefs,
+    private val conn: RingConnection,
+    private val log: RingLog,
+    private val scope: CoroutineScope,
+) {
+    private val dao = db.dao()
+    private val lock = Mutex()
+    private var plan: List<PlanItem> = emptyList()
+    private var day = DayState(date = today())
+    /** True once a count was received since the last connect. */
+    private var synced = false
+    private var jobs = emptyList<Job>()
+
+    private val _home = MutableStateFlow(HomeState())
+    val home: StateFlow<HomeState> = _home
+
+    /** Lab mode: counts are shown but not credited to the plan. */
+    private val _labMode = MutableStateFlow(false)
+    val labMode: StateFlow<Boolean> = _labMode
+    private val _labCount = MutableStateFlow<Int?>(null)
+    val labCount: StateFlow<Int?> = _labCount
+
+    fun start() {
+        if (jobs.isNotEmpty()) return
+        jobs = listOf(
+            scope.launch { load(); dao.planFlow().collect { onPlan(it) } },
+            scope.launch { conn.frames.collect { onFrame(it) } },
+            scope.launch { conn.state.collect { onConnState(it) } },
+            scope.launch { midnightLoop() },
+        )
+    }
+
+    fun stop() { jobs.forEach { it.cancel() }; jobs = emptyList() }
+
+    private suspend fun load() = lock.withLock {
+        if (dao.plan().isEmpty()) {
+            AppDb.DEFAULT_PLAN.forEachIndexed { i, (n, t) -> dao.insert(Zikr(name = n, target = t, position = i)) }
+        }
+        dao.dayState()?.let {
+            day = DayState(it.date, ZikrLogic.decodeCounts(it.counts), it.extra, it.lastRingCount, it.needRingWrite, it.ringZikrId, it.ringTarget)
+        }
+        ensureToday()
+        publish()
+    }
+
+    private suspend fun onPlan(list: List<Zikr>) = lock.withLock {
+        plan = list.map { PlanItem(it.id, it.name, it.target) }
+        day = ZikrLogic.planChanged(plan, day)
+        writeRingIfNeeded()
+        save(); publish()
+    }
+
+    private suspend fun onConnState(s: ConnState) {
+        if (s != ConnState.Ready) { synced = false; publish(); return }
+        synced = false
+        log.add("Ring ready: sending connect commands (no 0x39, so the ring's count is kept)")
+        if (prefs.sendBindToken) conn.send(Cmd.BIND, Protocol.BIND_TOKEN)
+        for ((cmd, payload) in Protocol.initCommands(System.currentTimeMillis() / 1000)) conn.send(cmd, payload)
+        if (prefs.brightness >= 0) conn.send(Cmd.BRIGHTNESS, Protocol.brightnessPayload(prefs.brightness))
+        log.add("Waiting for the next tap (0x33) to read the ring's count")
+    }
+
+    private suspend fun onFrame(f: Frame) {
+        when (f.cmd) {
+            Cmd.TAP -> Protocol.tapCount(f.payload)?.let { onCount(it) }
+            Cmd.RESET_BEFORE -> onHandReset(Protocol.resetCount(f.payload))
+            Cmd.RESET_AFTER -> lock.withLock {
+                if (!_labMode.value) { day = day.copy(lastRingCount = 0); save() }
+            }
+        }
+    }
+
+    private suspend fun onCount(ringCount: Int) = lock.withLock {
+        synced = true
+        if (_labMode.value) {
+            _labCount.value = ringCount
+            day = day.copy(lastRingCount = ringCount)
+            save(); return@withLock
+        }
+        ensureToday()
+        val out = ZikrLogic.onRingCount(plan, day, ringCount)
+        if (out.delta > 1) log.add("Ring count $ringCount: ${out.delta} new counts distributed")
+        if (out.ignored) log.add("Ring count $ringCount looks wrong (jump too big), ignored")
+        day = out.state
+        record(out, ringCount)
+        if (out.completed.isNotEmpty()) {
+            val names = out.completed.joinToString { id -> plan.firstOrNull { it.id == id }?.name ?: "?" }
+            log.add("Target reached: $names${if (out.finishedNow) " (all done for today)" else ""}")
+            conn.send(Cmd.FIND_RING, Protocol.findRingPayload(prefs.vibrations))
+        }
+        writeRingIfNeeded()
+        save(); publish()
+    }
+
+    private suspend fun onHandReset(before: Int?) = lock.withLock {
+        if (_labMode.value) return@withLock
+        ensureToday()
+        log.add("Ring was reset by hand (count before: ${before ?: "?"})")
+        val out = ZikrLogic.onHandReset(plan, day, before)
+        day = out.state
+        record(out, before, note = "hand reset")
+        if (out.completed.isNotEmpty()) conn.send(Cmd.FIND_RING, Protocol.findRingPayload(prefs.vibrations))
+        writeRingIfNeeded()
+        save(); publish()
+    }
+
+    /** Must hold [lock]. */
+    private suspend fun writeRingIfNeeded() {
+        if (!day.needRingWrite || !synced || _labMode.value || conn.state.value != ConnState.Ready) return
+        val t = ZikrLogic.ringTask(plan, day) ?: return
+        if (conn.send(Cmd.TASK, Protocol.taskPayload(t.current, t.target, prefs.taskVib))) {
+            day = ZikrLogic.afterRingWrite(day, t)
+            log.add("Ring set to ${t.current} / ${t.target}")
+        }
+    }
+
+    /** Must hold [lock]. */
+    private suspend fun ensureToday() {
+        val d = today()
+        if (day.date == d) return
+        log.add("New day $d: back to zikr 1")
+        day = ZikrLogic.rollover(day, d)
+        dao.log(listOf(CountLog(time = System.currentTimeMillis(), day = d, kind = "event", note = "day start")))
+        writeRingIfNeeded()
+        save()
+    }
+
+    private suspend fun midnightLoop() {
+        while (true) {
+            val now = ZonedDateTime.now(DHAKA)
+            val next = LocalDate.now(DHAKA).plusDays(1).atStartOfDay(DHAKA)
+            delay(Duration.between(now, next).toMillis() + 1000)
+            lock.withLock { ensureToday(); publish() }
+        }
+    }
+
+    private suspend fun record(out: Outcome, ringCount: Int?, note: String? = null) {
+        val now = System.currentTimeMillis()
+        val rows = out.credits.map { c ->
+            CountLog(
+                time = now, day = day.date, kind = "count", ringCount = ringCount, zikrId = c.zikrId,
+                zikrName = c.zikrId?.let { id -> plan.firstOrNull { it.id == id }?.name } ?: "(extra)",
+                amount = c.amount, note = note,
+            )
+        }.ifEmpty { if (note != null) listOf(CountLog(time = now, day = day.date, kind = "event", ringCount = ringCount, note = note)) else emptyList() }
+        if (rows.isNotEmpty()) dao.log(rows)
+    }
+
+    // ---- actions from the UI ----
+
+    fun setLabMode(on: Boolean) {
+        scope.launch {
+            lock.withLock {
+                if (_labMode.value == on) return@withLock
+                _labMode.value = on
+                conn.logHealthToFile = on
+                log.add(if (on) "Lab mode ON: counts are not credited" else "Lab mode OFF: restoring ring task")
+                if (!on) { day = day.copy(needRingWrite = true); writeRingIfNeeded(); save(); publish() }
+            }
+        }
+    }
+
+    /** Lab wrote a task with this count: keep the reference count right. */
+    fun labWroteCount(current: Int) {
+        scope.launch { lock.withLock { synced = true; day = day.copy(lastRingCount = current); _labCount.value = current; save() } }
+    }
+
+    fun resetToday() {
+        scope.launch {
+            lock.withLock {
+                log.add("Today reset by user")
+                day = DayState(date = today(), lastRingCount = day.lastRingCount, needRingWrite = true)
+                dao.log(listOf(CountLog(time = System.currentTimeMillis(), day = day.date, kind = "event", note = "reset today by user")))
+                writeRingIfNeeded(); save(); publish()
+            }
+        }
+    }
+
+    /** New ring chosen: its count is unknown. */
+    fun ringChanged() {
+        scope.launch { lock.withLock { day = day.copy(lastRingCount = -1, needRingWrite = true); synced = false; save() } }
+    }
+
+    private suspend fun save() = dao.saveDayState(
+        DayStateRow(0, day.date, ZikrLogic.encodeCounts(day.counts), day.extra, day.lastRingCount, day.needRingWrite, day.ringZikrId, day.ringTarget)
+    )
+
+    private fun publish() { _home.value = HomeState(plan, day, synced) }
+}

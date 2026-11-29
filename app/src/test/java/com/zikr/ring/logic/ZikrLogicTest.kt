@@ -1,0 +1,126 @@
+package com.zikr.ring.logic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+class ZikrLogicTest {
+    private val plan = listOf(
+        PlanItem(1, "Astaghfirullah Lazim", 1000),
+        PlanItem(2, "Sallallahu Alaihi Wasallam", 1000),
+        PlanItem(3, "Alhamdulillah Ya Hamid", 1000),
+    )
+    private val fresh = DayState(date = "2026-11-29", lastRingCount = 0, needRingWrite = false)
+
+    private fun counts(s: DayState) = plan.map { s.countOf(it.id) }
+
+    @Test fun count2300FromStartGives1000_1000_300() {
+        val out = ZikrLogic.onRingCount(plan, fresh, 2300)
+        assertEquals(listOf(1000, 1000, 300), counts(out.state))
+        assertEquals(listOf(1L, 2L), out.completed)
+        assertEquals(2, ZikrLogic.activeIndex(plan, out.state))
+        assertTrue(out.state.needRingWrite)
+        assertEquals(RingTask(3, 300, 1000), ZikrLogic.ringTask(plan, out.state))
+        assertFalse(out.finishedNow)
+    }
+
+    @Test fun count999StaysOnFirst() {
+        val out = ZikrLogic.onRingCount(plan, fresh, 999)
+        assertEquals(listOf(999, 0, 0), counts(out.state))
+        assertTrue(out.completed.isEmpty())
+        assertFalse(out.state.needRingWrite)
+        assertEquals(0, ZikrLogic.activeIndex(plan, out.state))
+    }
+
+    @Test fun countExactly1000MovesToSecondWithZero() {
+        val out = ZikrLogic.onRingCount(plan, fresh, 1000)
+        assertEquals(listOf(1000, 0, 0), counts(out.state))
+        assertEquals(listOf(1L), out.completed)
+        assertEquals(RingTask(2, 0, 1000), ZikrLogic.ringTask(plan, out.state))
+        val written = ZikrLogic.afterRingWrite(out.state, ZikrLogic.ringTask(plan, out.state)!!)
+        assertEquals(0, written.lastRingCount)
+        assertFalse(written.needRingWrite)
+        // next tap on the ring after reset to 0
+        val next = ZikrLogic.onRingCount(plan, written, 1)
+        assertEquals(listOf(1000, 1, 0), counts(next.state))
+    }
+
+    @Test fun liveTapsOneByOne() {
+        var s = fresh
+        for (c in 1..1000) s = ZikrLogic.onRingCount(plan, s, c).state
+        assertEquals(listOf(1000, 0, 0), counts(s))
+    }
+
+    @Test fun offlineCountsFromMiddleOfSecondZikr() {
+        // on zikr 2 at 400, ring kept counting alone to 2300
+        val s = fresh.copy(counts = mapOf(1L to 1000, 2L to 400), lastRingCount = 400)
+        val out = ZikrLogic.onRingCount(plan, s, 2300)
+        assertEquals(listOf(1000, 1000, 1000), counts(out.state))
+        assertEquals(300, out.state.extra)
+        assertTrue(out.finishedNow)
+        assertTrue(ZikrLogic.isFinished(plan, out.state))
+    }
+
+    @Test fun ringResetByHandKeepsCountedNumber() {
+        val s = fresh.copy(counts = mapOf(1L to 400), lastRingCount = 400)
+        val reset = ZikrLogic.onHandReset(plan, s, 437)
+        assertEquals(listOf(437, 0, 0), counts(reset.state))
+        assertEquals(0, reset.state.lastRingCount)
+        val next = ZikrLogic.onRingCount(plan, reset.state, 3)
+        assertEquals(listOf(440, 0, 0), counts(next.state))
+    }
+
+    @Test fun lowerCountWithoutResetEventIsNewCounts() {
+        val s = fresh.copy(counts = mapOf(1L to 400), lastRingCount = 400)
+        val out = ZikrLogic.onRingCount(plan, s, 5)
+        assertEquals(listOf(405, 0, 0), counts(out.state))
+    }
+
+    @Test fun unknownRingCountCountsOneTap() {
+        val s = DayState(date = "2026-11-29")
+        val out = ZikrLogic.onRingCount(plan, s, 57)
+        assertEquals(listOf(1, 0, 0), counts(out.state))
+        assertEquals(57, out.state.lastRingCount)
+    }
+
+    @Test fun absurdDeltaIsIgnored() {
+        val out = ZikrLogic.onRingCount(plan, fresh, 5_000_000)
+        assertEquals(listOf(0, 0, 0), counts(out.state))
+        assertEquals(5_000_000, out.state.lastRingCount)
+        assertTrue(out.ignored)
+    }
+
+    @Test fun dayRollover() {
+        val s = fresh.copy(counts = mapOf(1L to 1000, 2L to 400), lastRingCount = 400, ringZikrId = 2, ringTarget = 1000)
+        val r = ZikrLogic.rollover(s, "2026-11-30")
+        assertEquals("2026-11-30", r.date)
+        assertEquals(listOf(0, 0, 0), counts(r))
+        assertEquals(0, ZikrLogic.activeIndex(plan, r))
+        assertTrue(r.needRingWrite)
+        assertEquals(RingTask(1, 0, 1000), ZikrLogic.ringTask(plan, r))
+        // ring not reachable at midnight: kept counting 400 -> 520 after midnight, only 120 are today's
+        val out = ZikrLogic.onRingCount(plan, r, 520)
+        assertEquals(listOf(120, 0, 0), counts(out.state))
+    }
+
+    @Test fun dhakaMidnight() {
+        // 2026-11-29 17:59:59Z = 23:59:59 in Dhaka (UTC+6)
+        assertEquals("2026-11-29", today(Instant.parse("2026-11-29T17:59:59Z")))
+        assertEquals("2026-11-30", today(Instant.parse("2026-11-29T18:00:00Z")))
+    }
+
+    @Test fun planEditNeedsRingWrite() {
+        val s = ZikrLogic.afterRingWrite(fresh, RingTask(1, 0, 1000))
+        assertFalse(ZikrLogic.planChanged(plan, s).needRingWrite)
+        val edited = listOf(PlanItem(1, "A", 500)) + plan.drop(1)
+        assertTrue(ZikrLogic.planChanged(edited, s).needRingWrite)
+    }
+
+    @Test fun countsEncodeRoundTrip() {
+        val m = mapOf(1L to 1000, 22L to 5)
+        assertEquals(m, ZikrLogic.decodeCounts(ZikrLogic.encodeCounts(m)))
+        assertEquals(emptyMap<Long, Int>(), ZikrLogic.decodeCounts(""))
+    }
+}

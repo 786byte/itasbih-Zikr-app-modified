@@ -71,9 +71,6 @@ class RingConnection(
     private val _battery = MutableStateFlow<Int?>(null)
     val battery: StateFlow<Int?> = _battery
 
-    /** When false, 0x1D health frames are not written to the log file. */
-    @Volatile var logHealthToFile = false
-
     private var gatt: BluetoothGatt? = null
     private var writeChar: BluetoothGattCharacteristic? = null
     private var notifyChar: BluetoothGattCharacteristic? = null
@@ -235,8 +232,7 @@ class RingConnection(
             return
         }
         if (c.uuid != Protocol.NOTIFY_CHAR) return
-        val isHealth = value.size >= 4 && Protocol.u16(value, 2) == Protocol.Cmd.HEALTH
-        log.add("RX ${value.toHex()}", toFile = !isHealth || logHealthToFile)
+        log.add("RX ${value.toHex()}")
         assembler.feed(value).forEach { _frames.tryEmit(it) }
     }
 

@@ -3,6 +3,8 @@ package com.zikr.ring.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,8 +12,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -24,12 +26,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zikr.ring.App
+import com.zikr.ring.BuildConfig
 import com.zikr.ring.ble.FoundDevice
 import com.zikr.ring.ble.Protocol
 import com.zikr.ring.ble.Protocol.Cmd
@@ -38,6 +42,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(app: App, modifier: Modifier) {
     val ctx = LocalContext.current
@@ -52,81 +57,94 @@ fun SettingsScreen(app: App, modifier: Modifier) {
     var brightResult by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
 
-    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall)
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
+        ScreenHeader("Settings") { StatusPill(conn, null) }
 
-        Text("Ring", style = MaterialTheme.typography.titleMedium)
-        Text("${deviceName ?: "None chosen"} · ${conn.label}")
-        Text("Unpair the ring from the original app first, so it is free to connect here.", style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = scanJob == null, onClick = {
-                found.clear()
-                scanJob = scope.launch {
-                    app.conn.scan().collect { d ->
-                        val i = found.indexOfFirst { it.address == d.address }
-                        if (i >= 0) found[i] = d.copy(name = d.name ?: found[i].name) else found += d
-                    }
-                    scanJob = null
-                }
-            }) { Text(if (scanJob == null) "Scan" else "Scanning…") }
-            OutlinedButton(onClick = {
-                app.prefs.deviceAddress = null; app.prefs.deviceName = null; deviceName = null
-                app.conn.start(null)
-            }) { Text("Forget ring") }
-        }
-        found.sortedWith(compareByDescending<FoundDevice> { it.looksLikeRing }.thenByDescending { it.name != null }.thenByDescending { it.rssi })
-            .forEach { d ->
-                Card(Modifier.fillMaxWidth().clickable {
-                    scanJob?.cancel(); scanJob = null
-                    app.prefs.deviceAddress = d.address; app.prefs.deviceName = d.name
-                    deviceName = d.name ?: d.address
-                    app.engine.ringChanged()
-                    app.conn.start(d.address)
-                    RingService.start(ctx)
+        SectionCard("Ring", "Unpair the ring from the original app first, so it is free to connect here.") {
+            Text(deviceName ?: "No ring chosen", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = scanJob == null, onClick = {
                     found.clear()
-                }) {
-                    Column(Modifier.padding(10.dp)) {
-                        Text((d.name ?: "(no name)") + if (d.looksLikeRing) "  ← ring service 0x56FF" else "",
-                            fontWeight = if (d.looksLikeRing) FontWeight.Bold else FontWeight.Normal)
-                        Text("${d.address}${if (d.rssi != 0) " · ${d.rssi} dBm" else " · already connected"}", style = MaterialTheme.typography.bodySmall)
+                    scanJob = scope.launch {
+                        app.conn.scan().collect { d ->
+                            val i = found.indexOfFirst { it.address == d.address }
+                            if (i >= 0) found[i] = d.copy(name = d.name ?: found[i].name) else found += d
+                        }
+                        scanJob = null
+                    }
+                }) { Text(if (scanJob == null) "Scan" else "Scanning…") }
+                OutlinedButton(onClick = {
+                    app.prefs.deviceAddress = null; app.prefs.deviceName = null; deviceName = null
+                    app.conn.start(null)
+                }) { Text("Forget ring") }
+            }
+            found.sortedWith(compareByDescending<FoundDevice> { it.looksLikeRing }.thenByDescending { it.name != null }.thenByDescending { it.rssi })
+                .forEach { d ->
+                    Surface(
+                        color = if (d.looksLikeRing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            scanJob?.cancel(); scanJob = null
+                            app.prefs.deviceAddress = d.address; app.prefs.deviceName = d.name
+                            deviceName = d.name ?: d.address
+                            app.engine.ringChanged()
+                            app.conn.start(d.address)
+                            RingService.start(ctx)
+                            found.clear()
+                        },
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text((d.name ?: "(no name)") + if (d.looksLikeRing) "  · ring service 0x56FF" else "",
+                                fontWeight = if (d.looksLikeRing) FontWeight.Bold else FontWeight.Normal)
+                            Text("${d.address}${if (d.rssi != 0) " · ${d.rssi} dBm" else " · already connected"}", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
-            }
-
-        HorizontalDivider()
-        Text("At target: ring vibrations (find-ring): ${vib.roundToInt()}", style = MaterialTheme.typography.titleMedium)
-        Slider(vib, { vib = it }, valueRange = 1f..100f, onValueChangeFinished = { app.prefs.vibrations = vib.roundToInt() })
-        OutlinedButton(onClick = { scope.launch { app.conn.send(Cmd.FIND_RING, Protocol.findRingPayload(vib.roundToInt())) } }) { Text("Test vibration") }
-
-        HorizontalDivider()
-        Text("Screen brightness: ${bright.roundToInt()}", style = MaterialTheme.typography.titleMedium)
-        Slider(bright, { bright = it }, valueRange = 0f..100f, onValueChangeFinished = {
-            val l = bright.roundToInt()
-            app.prefs.brightness = l
-            scope.launch { brightResult = sendAndWait(app, "Brightness $l", Cmd.BRIGHTNESS, Protocol.brightnessPayload(l)) }
-        })
-        Text("The original app's range was 20–100. Below 20 is untested.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = {
-            bright = 0f
-            app.prefs.brightness = 0
-            scope.launch {
-                brightResult = sendAndWait(app, "Brightness 0 (try minimum)", Cmd.BRIGHTNESS, Protocol.brightnessPayload(0)) +
-                    "\nCheck the ring: is the LED off / dimmer? Note it in Lab."
-            }
-        }) { Text("Try minimum (0)") }
-        if (brightResult.isNotEmpty()) Text(brightResult, style = MaterialTheme.typography.bodySmall)
-
-        HorizontalDivider()
-        Text("Advanced", style = MaterialTheme.typography.titleMedium)
-        Text("Task vib byte (0x39): ${taskVib.roundToInt()}", style = MaterialTheme.typography.bodyMedium)
-        Text("GUESS: the ring vibrates every N counts. 0 = hopefully off. Use Lab test 3 to learn.", style = MaterialTheme.typography.bodySmall)
-        Slider(taskVib, { taskVib = it }, valueRange = 0f..255f, onValueChangeFinished = { app.prefs.taskVib = taskVib.roundToInt() })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { confirmReset = true }) { Text("Reset today") }
-            OutlinedButton(onClick = { RingService.stop(ctx) }) { Text("Stop service") }
-            OutlinedButton(onClick = { RingService.start(ctx) }) { Text("Start service") }
         }
-        Text("No internet, no account. Data stays on this phone.", style = MaterialTheme.typography.bodySmall)
+
+        SectionCard("At target", "The ring vibrates with find-ring when a zikr is complete.") {
+            Text("Vibrations: ${vib.roundToInt()}", style = MaterialTheme.typography.titleMedium)
+            Slider(vib, { vib = it }, valueRange = 1f..100f, onValueChangeFinished = { app.prefs.vibrations = vib.roundToInt() })
+            FilledTonalButton(onClick = { scope.launch { app.conn.send(Cmd.FIND_RING, Protocol.findRingPayload(vib.roundToInt())) } }) { Text("Test vibration") }
+        }
+
+        SectionCard("Screen brightness", "The original app used 20–100. Below 20 is untested.") {
+            Text("Level ${bright.roundToInt()}", style = MaterialTheme.typography.titleMedium)
+            Slider(bright, { bright = it }, valueRange = 0f..100f, onValueChangeFinished = {
+                val l = bright.roundToInt()
+                app.prefs.brightness = l
+                scope.launch { brightResult = sendAndWait(app, "Brightness $l", Cmd.BRIGHTNESS, Protocol.brightnessPayload(l)) }
+            })
+            FilledTonalButton(onClick = {
+                bright = 0f
+                app.prefs.brightness = 0
+                scope.launch {
+                    brightResult = sendAndWait(app, "Brightness 0 (try minimum)", Cmd.BRIGHTNESS, Protocol.brightnessPayload(0)) +
+                        "\nCheck the ring: is the LED off or dimmer?"
+                }
+            }) { Text("Try minimum (0)") }
+            if (brightResult.isNotEmpty()) Text(brightResult, style = MaterialTheme.typography.bodySmall)
+        }
+
+        SectionCard("Advanced") {
+            Text("Task vib byte (0x39): ${taskVib.roundToInt()}", style = MaterialTheme.typography.titleMedium)
+            Text("GUESS: the ring vibrates every N counts. 0 = hopefully off. Lab can show what it does.", style = MaterialTheme.typography.bodySmall)
+            Slider(taskVib, { taskVib = it }, valueRange = 0f..255f, onValueChangeFinished = { app.prefs.taskVib = taskVib.roundToInt() })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { confirmReset = true }) { Text("Reset today") }
+                OutlinedButton(onClick = { RingService.stop(ctx) }) { Text("Stop service") }
+                OutlinedButton(onClick = { RingService.start(ctx) }) { Text("Start service") }
+            }
+        }
+
+        SectionCard("About") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Zikr Ring", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                VersionTag()
+            }
+            Text("Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
+            Text("No internet, no account. Everything stays on this phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 
     if (confirmReset) AlertDialog(

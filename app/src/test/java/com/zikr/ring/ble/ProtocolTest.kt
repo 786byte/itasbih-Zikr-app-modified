@@ -39,4 +39,13 @@ class ProtocolTest {
         assertEquals("01 01 00 00 00 16 00 08 00 00 00 00 14", Protocol.brightnessPayload(20).toHex())
         assertEquals("0A", Protocol.findRingPayload(10).toHex())
     }
+
+    @Test fun resetFrameShape() {
+        val f = Protocol.frame(Protocol.Cmd.RESET_AFTER, Protocol.resetPayload(0x44332211))
+        assertEquals("FE FC 3C 00 01 00 01 00 10 00 11 22 33 44 00 00 00 00 00 00 07 00 00 00 00 00", f.toHex())
+    }
+
+    @Test fun taskIdIsByte4() {
+        assertEquals(3, Protocol.taskPayload(0, 20, 0, taskId = 3)[4].toInt())
+    }
 }

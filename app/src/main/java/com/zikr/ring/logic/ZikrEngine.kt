@@ -75,7 +75,7 @@ class ZikrEngine(
             AppDb.DEFAULT_PLAN.forEachIndexed { i, (n, t) -> dao.insert(Zikr(name = n, target = t, position = i)) }
         }
         dao.dayState()?.let {
-            day = DayState(it.date, ZikrLogic.decodeCounts(it.counts), it.extra, it.lastRingCount, it.needRingWrite, it.ringZikrId, it.ringTarget)
+            day = DayState(it.date, ZikrLogic.decodeCounts(it.counts), it.extra, it.lastRingCount, it.needRingWrite, it.ringZikrId, it.ringTarget, it.writtenCount)
         }
         ensureToday()
         publish()
@@ -103,7 +103,7 @@ class ZikrEngine(
             Cmd.TAP -> Protocol.tapCount(f.payload)?.let { onCount(it) }
             Cmd.RESET_BEFORE -> onHandReset(Protocol.resetCount(f.payload))
             Cmd.RESET_AFTER -> lock.withLock {
-                if (!_labMode.value) { day = day.copy(lastRingCount = 0); save() }
+                if (!_labMode.value) { day = day.copy(lastRingCount = 0, writtenCount = -1); save() }
             }
         }
     }
@@ -112,11 +112,17 @@ class ZikrEngine(
         synced = true
         if (_labMode.value) {
             _labCount.value = ringCount
-            day = day.copy(lastRingCount = ringCount)
+            day = day.copy(lastRingCount = ringCount, writtenCount = -1) // a real count from the ring
             save(); return@withLock
         }
         ensureToday()
         val out = ZikrLogic.onRingCount(plan, day, ringCount)
+        val prevLast = day.lastRingCount
+        when (out.writeTaken) {
+            true -> log.add("Ring count $ringCount: ring TOOK the 0x39 count ${day.writtenCount}")
+            false -> log.add("Ring count $ringCount: ring KEPT its own count (last $prevLast), 0x39 count ${day.writtenCount} not used")
+            null -> if (prevLast >= 0 && ringCount < prevLast) log.add("Ring count $ringCount < last $prevLast: ring was reset, crediting $ringCount")
+        }
         if (out.delta > 1) log.add("Ring count $ringCount: ${out.delta} new counts distributed")
         if (out.ignored) log.add("Ring count $ringCount looks wrong (jump too big), ignored")
         day = out.state
@@ -148,7 +154,7 @@ class ZikrEngine(
         val t = ZikrLogic.ringTask(plan, day) ?: return
         if (conn.send(Cmd.TASK, Protocol.taskPayload(t.current, t.target, prefs.taskVib))) {
             day = ZikrLogic.afterRingWrite(day, t)
-            log.add("Ring set to ${t.current} / ${t.target}")
+            log.add("0x39 sent: current ${t.current}, target ${t.target}. Ring count still taken as ${day.lastRingCount} until the next tap shows what the ring did")
         }
     }
 
@@ -191,23 +197,17 @@ class ZikrEngine(
             lock.withLock {
                 if (_labMode.value == on) return@withLock
                 _labMode.value = on
-                conn.logHealthToFile = on
                 log.add(if (on) "Lab mode ON: counts are not credited" else "Lab mode OFF: restoring ring task")
                 if (!on) { day = day.copy(needRingWrite = true); writeRingIfNeeded(); save(); publish() }
             }
         }
     }
 
-    /** Lab wrote a task with this count: keep the reference count right. */
-    fun labWroteCount(current: Int) {
-        scope.launch { lock.withLock { synced = true; day = day.copy(lastRingCount = current); _labCount.value = current; save() } }
-    }
-
     fun resetToday() {
         scope.launch {
             lock.withLock {
                 log.add("Today reset by user")
-                day = DayState(date = today(), lastRingCount = day.lastRingCount, needRingWrite = true)
+                day = DayState(date = today(), lastRingCount = day.lastRingCount, needRingWrite = true, writtenCount = day.writtenCount)
                 dao.log(listOf(CountLog(time = System.currentTimeMillis(), day = day.date, kind = "event", note = "reset today by user")))
                 writeRingIfNeeded(); save(); publish()
             }
@@ -216,11 +216,11 @@ class ZikrEngine(
 
     /** New ring chosen: its count is unknown. */
     fun ringChanged() {
-        scope.launch { lock.withLock { day = day.copy(lastRingCount = -1, needRingWrite = true); synced = false; save() } }
+        scope.launch { lock.withLock { day = day.copy(lastRingCount = -1, writtenCount = -1, needRingWrite = true); synced = false; save() } }
     }
 
     private suspend fun save() = dao.saveDayState(
-        DayStateRow(0, day.date, ZikrLogic.encodeCounts(day.counts), day.extra, day.lastRingCount, day.needRingWrite, day.ringZikrId, day.ringTarget)
+        DayStateRow(0, day.date, ZikrLogic.encodeCounts(day.counts), day.extra, day.lastRingCount, day.needRingWrite, day.ringZikrId, day.ringTarget, day.writtenCount)
     )
 
     private fun publish() { _home.value = HomeState(plan, day, synced) }

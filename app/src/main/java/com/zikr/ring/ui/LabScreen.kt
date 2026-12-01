@@ -12,21 +12,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,9 +42,11 @@ import com.zikr.ring.App
 import com.zikr.ring.ble.Protocol
 import com.zikr.ring.ble.Protocol.Cmd
 import com.zikr.ring.ble.Protocol.toHex
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,7 +64,9 @@ fun LabScreen(app: App, modifier: Modifier) {
     val lines by app.log.lines.collectAsStateWithLifecycle()
     val labCount by app.engine.labCount.collectAsStateWithLifecycle()
     val conn by app.conn.state.collectAsStateWithLifecycle()
-    var reply by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    val results = remember { mutableStateListOf<String>() }
+    var running by remember { mutableStateOf<Job?>(null) }
     var hideHealth by remember { mutableStateOf(true) }
     var bind by remember { mutableStateOf(app.prefs.sendBindToken) }
     var cmdHex by remember { mutableStateOf("25") }
@@ -74,100 +77,167 @@ fun LabScreen(app: App, modifier: Modifier) {
         onDispose { app.engine.setLabMode(false) }
     }
 
-    fun send(label: String, cmd: Int, payload: ByteArray = ByteArray(0), after: () -> Unit = {}) {
-        scope.launch { reply = sendAndWait(app, label, cmd, payload); after() }
+    fun send(label: String, cmd: Int, payload: ByteArray = ByteArray(0)) {
+        scope.launch { status = sendAndWait(app, label, cmd, payload) }
     }
 
-    fun note(text: String) = app.log.add("LAB RESULT: $text")
+    /** Runs probes one after another: send, then wait for the next tap and log what the count did. */
+    fun probes(vararg steps: Triple<String, Int, () -> ByteArray>) {
+        running?.cancel()
+        running = scope.launch {
+            for ((label, cmd, payload) in steps) {
+                val r = probe(app, label, cmd, payload()) { status = it }
+                results.add(0, r)
+                status = r
+            }
+            running = null
+        }
+    }
 
-    Column(modifier.padding(horizontal = 12.dp)) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Text("Lab", style = MaterialTheme.typography.headlineSmall)
-            Text("Zikr counting is paused here. Status: ${conn.label}", style = MaterialTheme.typography.bodySmall)
-            Text("Live ring count (0x33): ${labCount ?: "–"}", style = MaterialTheme.typography.titleMedium)
-            if (reply.isNotEmpty()) Text(reply, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+    fun task(id: Int) = Triple("0x39 taskId $id (0/20)", Cmd.TASK) { Protocol.taskPayload(0, 20, app.prefs.taskVib, taskId = id) }
+    val now = { System.currentTimeMillis() / 1000 }
 
-            Section("1. Brightness (0x0D)") {
-                listOf(0, 5, 20, 100).forEach { l -> Button(onClick = { send("Brightness $l", Cmd.BRIGHTNESS, Protocol.brightnessPayload(l)) }) { Text("$l") } }
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
+        ScreenHeader("Lab", "Zikr counting is paused here") { StatusPill(conn, null) }
+
+        SectionCard("Live") {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("${labCount ?: "–"}", style = CountStyle.copy(fontSize = 48.sp), color = MaterialTheme.colorScheme.primary)
+                Text("  ring count (0x33)", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
             }
-            Section("2. Find ring (0x04), N vibrations") {
-                listOf(1, 10, 30, 100).forEach { n -> Button(onClick = { send("Find ring $n", Cmd.FIND_RING, Protocol.findRingPayload(n)) }) { Text("$n") } }
+            if (status.isNotEmpty()) Mono(status)
+            if (running != null) OutlinedButton(onClick = { running?.cancel(); running = null; status = "Stopped" }) { Text("Stop test") }
+        }
+
+        SectionCard("Does the count go back to 0?", "Each test sends one command, then waits for your next tap and logs the ring's count.") {
+            Text("1. 0x39 with taskId 1, 2, 3 (current 0, target 20)", style = MaterialTheme.typography.bodyMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = running == null, onClick = { probes(task(1), task(2), task(3)) }) { Text("Run 1 → 2 → 3") }
+                (1..3).forEach { id -> FilledTonalButton(enabled = running == null, onClick = { probes(task(id)) }) { Text("Id $id") } }
             }
-            Section("3. Task target 20, vib byte 10 (0x39)") {
-                Button(onClick = {
-                    send("Task 0/20 vib 10", Cmd.TASK, Protocol.taskPayload(0, 20, 10)) { app.engine.labWroteCount(0) }
-                }) { Text("Start test") }
+            Text("2. 0x38 with taskId 0 (current 0, target 20)", style = MaterialTheme.typography.bodyMedium)
+            FilledTonalButton(enabled = running == null, onClick = {
+                probes(Triple("0x38 taskId 0 (0/20)", Cmd.C38) { Protocol.taskPayload(0, 20, app.prefs.taskVib, taskId = 0) })
+            }) { Text("Send 0x38") }
+            Text("3. 0x3C: time + 00 00 00 00 00 00 07 00 00 00 00 00", style = MaterialTheme.typography.bodyMedium)
+            FilledTonalButton(enabled = running == null, onClick = {
+                probes(Triple("0x3C reset", Cmd.RESET_AFTER) { Protocol.resetPayload(now()) })
+            }) { Text("Send 0x3C") }
+            Text("4. 0x39 current 0 with taskId 7 (the original app's)", style = MaterialTheme.typography.bodyMedium)
+            FilledTonalButton(enabled = running == null, onClick = { probes(task(Protocol.TASK_ID)) }) { Text("Send 0x39 id 7") }
+        }
+
+        if (results.isNotEmpty()) SectionCard("Results") { results.forEach { Mono("• $it") } }
+
+        SectionCard("Brightness (0x0D)") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0, 5, 20, 100).forEach { l -> FilledTonalButton(onClick = { send("Brightness $l", Cmd.BRIGHTNESS, Protocol.brightnessPayload(l)) }) { Text("$l") } }
             }
-            Text("Then tap the ring 25 times and answer:", style = MaterialTheme.typography.bodySmall)
+        }
+        SectionCard("Find ring (0x04)", "N vibrations") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1, 10, 30, 100).forEach { n -> FilledTonalButton(onClick = { send("Find ring $n", Cmd.FIND_RING, Protocol.findRingPayload(n)) }) { Text("$n") } }
+            }
+        }
+        SectionCard("Ring vibrates by itself?", "Sends 0x39 target 20, vib byte 10. Tap 25 times, then answer.") {
+            Button(onClick = { send("Task 0/20 vib 10", Cmd.TASK, Protocol.taskPayload(0, 20, 10)) }) { Text("Start test") }
             listOf("vibrated by itself at 10", "vibrated by itself at 20", "vibrated every 10 (10, 20, …)", "count went past 20 (21, 22…)").forEach { q ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Ring $q?", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    OutlinedButton(onClick = { note("ring $q: YES (count ${labCount ?: "?"})") }) { Text("Yes") }
-                    OutlinedButton(onClick = { note("ring $q: NO (count ${labCount ?: "?"})") }, Modifier.padding(start = 4.dp)) { Text("No") }
+                    OutlinedButton(onClick = { note(app, "ring $q: YES (count ${labCount ?: "?"})") }) { Text("Yes") }
+                    OutlinedButton(onClick = { note(app, "ring $q: NO (count ${labCount ?: "?"})") }, Modifier.padding(start = 4.dp)) { Text("No") }
                 }
             }
-            Section("4. Set count to 0 (task with current = 0)") {
-                Button(onClick = { send("Task 0/20", Cmd.TASK, Protocol.taskPayload(0, 20, 10)) { app.engine.labWroteCount(0) } }) { Text("Reset count") }
-            }
-            Section("Connect commands") {
-                Button(onClick = {
+        }
+        SectionCard("Connect commands") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = {
                     scope.launch {
-                        Protocol.initCommands(System.currentTimeMillis() / 1000).forEach { (c, p) -> reply = sendAndWait(app, "Init 0x%02X".format(c), c, p) }
+                        Protocol.initCommands(now()).forEach { (c, p) -> status = sendAndWait(app, "Init 0x%02X".format(c), c, p) }
                     }
                 }) { Text("Send all") }
-                Button(onClick = { send("Bind token", Cmd.BIND, Protocol.BIND_TOKEN) }) { Text("0x1A token") }
+                FilledTonalButton(onClick = { send("Bind token", Cmd.BIND, Protocol.BIND_TOKEN) }) { Text("0x1A token") }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(bind, { bind = it; app.prefs.sendBindToken = it })
-                Text("Send 0x1A token at every connect (only if the ring ignores writes)", style = MaterialTheme.typography.bodySmall)
+                Text("Send 0x1A at every connect (only if the ring ignores writes)", style = MaterialTheme.typography.bodySmall)
             }
-            Section("Custom command") {
-                OutlinedTextField(cmdHex, { cmdHex = it }, label = { Text("cmd hex") }, singleLine = true, modifier = Modifier.fillMaxWidth(0.3f))
-                OutlinedTextField(payloadHex, { payloadHex = it }, label = { Text("payload hex") }, singleLine = true, modifier = Modifier.fillMaxWidth(0.65f))
+        }
+        SectionCard("Custom command") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(cmdHex, { cmdHex = it }, label = { Text("cmd") }, singleLine = true, modifier = Modifier.weight(0.3f))
+                OutlinedTextField(payloadHex, { payloadHex = it }, label = { Text("payload hex") }, singleLine = true, modifier = Modifier.weight(0.7f))
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     val c = cmdHex.trim().toIntOrNull(16)
                     val p = runCatching { Protocol.hex(payloadHex) }.getOrNull()
-                    if (c == null || p == null) reply = "Bad hex" else send("Custom 0x%02X".format(c), c, p)
+                    if (c == null || p == null) status = "Bad hex" else send("Custom 0x%02X".format(c), c, p)
                 }) { Text("Send") }
+                FilledTonalButton(enabled = running == null, onClick = {
+                    val c = cmdHex.trim().toIntOrNull(16)
+                    val p = runCatching { Protocol.hex(payloadHex) }.getOrNull()
+                    if (c == null || p == null) status = "Bad hex" else probes(Triple("Custom 0x%02X".format(c), c) { p })
+                }) { Text("Send + wait for tap") }
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        }
+        SectionCard("Hex log", "Every TX and RX is kept in the log file. Share it to send it to yourself.") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Checkbox(hideHealth, { hideHealth = it }); Text("Hide 0x1D")
-                Button(onClick = { scope.launch { shareLogs(ctx, app) } }) { Text("Share log") }
+                Checkbox(hideHealth, { hideHealth = it }); Text("Hide 0x1D here", Modifier.weight(1f))
+                Button(onClick = { scope.launch { shareLogs(ctx, app) } }) { Text("Share") }
                 OutlinedButton(onClick = { app.log.clear() }) { Text("Clear") }
             }
-        }
-        val shown = remember(lines, hideHealth) {
-            (if (hideHealth) lines.filterNot { " RX FE FC 1D 00" in it } else lines).asReversed()
-        }
-        val listState = rememberLazyListState()
-        LaunchedEffect(shown.size) { listState.scrollToItem(0) }
-        Card(Modifier.fillMaxWidth().height(220.dp).padding(vertical = 4.dp)) {
-            LazyColumn(Modifier.padding(6.dp), state = listState) {
-                items(shown) { Text(it.substringAfter(' '), fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
+            val shown = remember(lines, hideHealth) {
+                (if (hideHealth) lines.filterNot { " RX FE FC 1D 00" in it } else lines).asReversed()
+            }
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.medium) {
+                LazyColumn(Modifier.fillMaxWidth().height(300.dp).padding(8.dp)) {
+                    items(shown) { Text(it.substringAfter(' '), fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp) }
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) { content() }
-}
+private fun Mono(text: String) = Text(text, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp)
+
+private fun note(app: App, text: String) = app.log.add("LAB RESULT: $text")
 
 /** Sends one command and waits up to 2 s for a notify with the same cmd. */
-suspend fun sendAndWait(app: App, label: String, cmd: Int, payload: ByteArray): String = coroutineScopeOf {
-    val replyJob = async { withTimeoutOrNull(2000) { app.conn.frames.first { it.cmd == cmd } } }
+suspend fun sendAndWait(app: App, label: String, cmd: Int, payload: ByteArray): String = coroutineScope {
+    val replyJob = async(start = CoroutineStart.UNDISPATCHED) { withTimeoutOrNull(2000) { app.conn.frames.first { it.cmd == cmd } } }
     app.log.add("LAB $label")
-    val ok = app.conn.send(cmd, payload)
-    if (!ok) { replyJob.cancel(); return@coroutineScopeOf "$label: write failed (connected?)" }
+    if (!app.conn.send(cmd, payload)) {
+        replyJob.cancel(); return@coroutineScope "$label: write failed (connected?)"
+    }
     val f = replyJob.await()
     if (f == null) "$label: sent, no reply with cmd 0x%02X in 2 s".format(cmd) else "$label reply: ${f.raw.toHex()}"
 }
 
-private suspend fun <T> coroutineScopeOf(block: suspend CoroutineScope.() -> T): T = kotlinx.coroutines.coroutineScope(block)
+/**
+ * Sends a command, then waits up to 60 s for the next tap (0x33) and logs whether the ring's count
+ * went back to 0 or kept counting.
+ */
+suspend fun probe(app: App, label: String, cmd: Int, payload: ByteArray, onStatus: (String) -> Unit): String = coroutineScope {
+    val before = app.engine.labCount.value ?: app.engine.home.value.day.lastRingCount.takeIf { it >= 0 }
+    val tap = async(start = CoroutineStart.UNDISPATCHED) {
+        withTimeoutOrNull(60_000) { app.conn.frames.first { it.cmd == Cmd.TAP } }
+    }
+    val reply = sendAndWait(app, label, cmd, payload)
+    if (reply.endsWith("write failed (connected?)")) { tap.cancel(); return@coroutineScope reply }
+    onStatus("$reply\n→ Tap the ring once now…")
+    val next = tap.await()?.let { Protocol.tapCount(it.payload) }
+    val verdict = when {
+        next == null -> "no tap within 60 s"
+        next <= 1 -> "count WENT BACK TO 0"
+        before != null && next == before + 1 -> "count KEPT going"
+        else -> "count changed"
+    }
+    val result = "$label: before ${before ?: "?"}, next tap ${next ?: "–"} → $verdict"
+    app.log.add("LAB RESULT: $result")
+    result
+}
 
 /** Shares the hex log and a CSV of the count log. */
 suspend fun shareLogs(ctx: Context, app: App) {

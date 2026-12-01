@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,8 +25,6 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,7 +34,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.zikr.ring.App
@@ -82,8 +78,8 @@ private fun Root(app: App) {
     }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
 
-    Scaffold(bottomBar = {
-        NavigationBar {
+    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
+        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
             Tab.entries.forEach { t ->
                 NavigationBarItem(selected = tab == t, onClick = { tab = t }, icon = { Icon(t.icon, null) }, label = { Text(t.label) })
             }
@@ -92,7 +88,10 @@ private fun Root(app: App) {
         val m = Modifier.padding(pad).fillMaxSize()
         if (!granted) {
             Column(m.padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Bluetooth permission is needed to talk to the ring.", style = MaterialTheme.typography.bodyLarge)
+                ProgressRing(0f, 160.dp) { Text("☾", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.primary) }
+                Text("Zikr Ring", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 16.dp))
+                VersionTag()
+                Text("Bluetooth permission is needed to talk to the ring.", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 16.dp))
                 Button(onClick = { launcher.launch(neededPermissions()) }, modifier = Modifier.padding(top = 16.dp)) { Text("Grant permission") }
                 Text("If Android does not ask again, allow it in system Settings > Apps > Zikr Ring.", Modifier.padding(top = 16.dp))
             }
@@ -106,11 +105,4 @@ private fun Root(app: App) {
             Tab.Settings -> SettingsScreen(app, m)
         }
     }
-}
-
-@Composable
-fun AppTheme(content: @Composable () -> Unit) {
-    val green = Color(0xFF1B7F5B)
-    val scheme = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFF6FD3A8)) else lightColorScheme(primary = green)
-    MaterialTheme(colorScheme = scheme, content = content)
 }

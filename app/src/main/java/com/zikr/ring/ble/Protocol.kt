@@ -33,6 +33,8 @@ object Protocol {
         const val TAP = 0x33
         const val C35 = 0x35
         const val C37 = 0x37
+        /** GUESS: alternative task command, tested in Lab. */
+        const val C38 = 0x38
         const val TASK = 0x39
         const val RESET_BEFORE = 0x3B
         const val RESET_AFTER = 0x3C
@@ -70,6 +72,10 @@ object Protocol {
 
     fun timePayload(epochSeconds: Long): ByteArray =
         ByteArray(7).also { putU32(it, 0, epochSeconds) }
+
+    /** Same shape the ring sends after a hand reset: time u32 | 00 00 00 00 00 00 07 00 00 00 00 00. */
+    fun resetPayload(epochSeconds: Long): ByteArray =
+        ByteArray(4).also { putU32(it, 0, epochSeconds) } + hex("00 00 00 00 00 00 07 00 00 00 00 00")
 
     fun findRingPayload(vibrations: Int) = byteArrayOf(vibrations.coerceIn(1, 255).toByte())
 

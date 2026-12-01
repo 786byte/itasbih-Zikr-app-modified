@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,21 +56,27 @@ fun PlanScreen(app: App, modifier: Modifier) {
         dao.update(*l.mapIndexed { p, z -> z.copy(position = p) }.toTypedArray())
     }
 
-    Column(modifier.padding(16.dp)) {
-        Text("Daily plan", style = MaterialTheme.typography.headlineSmall)
-        Text("In order. Counts flow to the next zikr when a target is reached.", style = MaterialTheme.typography.bodySmall)
+    Column(modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+        ScreenHeader("Daily plan", "In order. Counts flow to the next zikr when a target is reached.")
         LazyColumn(Modifier.weight(1f).padding(vertical = 8.dp)) {
             itemsIndexed(plan, key = { _, z -> z.id }) { i, z ->
-                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("${i + 1}. ${z.name}")
-                            Text("Target ${z.target}", style = MaterialTheme.typography.bodySmall)
+                Card(
+                    Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Row(Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StepBadge(i + 1, active = false, done = false)
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(z.name, fontWeight = FontWeight.SemiBold)
+                            Text("Daily target ${z.target}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        IconButton(onClick = { move(i, -1) }, enabled = i > 0) { Icon(Icons.Filled.KeyboardArrowUp, "Up") }
-                        IconButton(onClick = { move(i, 1) }, enabled = i < plan.lastIndex) { Icon(Icons.Filled.KeyboardArrowDown, "Down") }
-                        IconButton(onClick = { editing = z }) { Icon(Icons.Filled.Edit, "Edit") }
-                        IconButton(onClick = { deleting = z }) { Icon(Icons.Filled.Delete, "Delete") }
+                        val tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        Column {
+                            IconButton(onClick = { move(i, -1) }, enabled = i > 0, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.KeyboardArrowUp, "Up", tint = if (i > 0) tint else tint.copy(alpha = 0.25f)) }
+                            IconButton(onClick = { move(i, 1) }, enabled = i < plan.lastIndex, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.KeyboardArrowDown, "Down", tint = if (i < plan.lastIndex) tint else tint.copy(alpha = 0.25f)) }
+                        }
+                        IconButton(onClick = { editing = z }) { Icon(Icons.Filled.Edit, "Edit", tint = MaterialTheme.colorScheme.primary) }
                     }
                 }
             }
@@ -75,6 +84,7 @@ fun PlanScreen(app: App, modifier: Modifier) {
         ExtendedFloatingActionButton(
             onClick = { editing = Zikr(name = "", target = 1000, position = plan.size) },
             icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Add zikr") },
+            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier.align(Alignment.End),
         )
     }
@@ -104,7 +114,14 @@ fun PlanScreen(app: App, modifier: Modifier) {
                     editing = null
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+            dismissButton = {
+                Row {
+                    if (z.id != 0L) TextButton(onClick = { deleting = z; editing = null }) {
+                        Icon(Icons.Filled.Delete, null); Text("Delete")
+                    }
+                    TextButton(onClick = { editing = null }) { Text("Cancel") }
+                }
+            },
         )
     }
 

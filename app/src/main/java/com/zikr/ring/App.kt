@@ -5,6 +5,7 @@ import com.zikr.ring.ble.RingConnection
 import com.zikr.ring.data.AppDb
 import com.zikr.ring.data.Prefs
 import com.zikr.ring.data.RingLog
+import com.zikr.ring.logic.DebtRepo
 import com.zikr.ring.logic.ZikrEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,5 +18,6 @@ class App : Application() {
     val prefs by lazy { Prefs(this) }
     val log by lazy { RingLog(this) }
     val conn by lazy { RingConnection(this, log, scope) }
-    val engine by lazy { ZikrEngine(db, prefs, conn, log, scope) }
+    val debts by lazy { DebtRepo(db, prefs, log) }
+    val engine by lazy { ZikrEngine(db, prefs, conn, log, scope, debts) }
 }

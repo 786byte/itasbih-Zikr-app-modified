@@ -96,7 +96,13 @@ object ZikrLogic {
      * so both bases are tried and the smaller non-negative difference wins. That way a remainder we wrote
      * (or the old ring count) is never credited a second time.
      */
-    fun onRingCount(plan: List<PlanItem>, s: DayState, ringCount: Int): Outcome {
+    fun onRingCount(plan: List<PlanItem>, s: DayState, ringCount: Int): Outcome =
+        applyRing(plan, s, ringCount, ringDelta(s, ringCount))
+
+    data class Delta(val delta: Int, val writeTaken: Boolean?, val ignored: Boolean)
+
+    /** How many new taps a ring report means (see [onRingCount]). Does not change anything. */
+    fun ringDelta(s: DayState, ringCount: Int): Delta {
         val last = s.lastRingCount
         val sinceLast = if (last >= 0 && ringCount >= last) ringCount - last else null
         val sinceWrite = if (s.writtenCount >= 0 && ringCount >= s.writtenCount) ringCount - s.writtenCount else null
@@ -109,13 +115,27 @@ object ZikrLogic {
                 if (taken) sinceWrite!! else sinceLast ?: ringCount
             }
             sinceLast != null -> sinceLast
-            else -> ringCount // reset
+            else -> ringCount // reset by hand
         }
+        return Delta(delta, writeTaken, delta > MAX_DELTA)
+    }
+
+    /** Takes the ring report as seen and credits [credit] counts to the plan (less than the delta in pay-debt mode). */
+    fun applyRing(plan: List<PlanItem>, s: DayState, ringCount: Int, d: Delta, credit: Int = d.delta): Outcome {
         val base = s.copy(lastRingCount = ringCount, writtenCount = -1)
-        if (delta > MAX_DELTA) return Outcome(base, 0, emptyList(), emptyList(), false, ignored = true, writeTaken = writeTaken)
-        val out = addCounts(plan, base, delta)
+        if (d.ignored) return Outcome(base, 0, emptyList(), emptyList(), false, ignored = true, writeTaken = d.writeTaken)
+        val out = addCounts(plan, base, credit.coerceAtLeast(0))
         val needWrite = out.state.needRingWrite || out.completed.isNotEmpty()
-        return out.copy(state = out.state.copy(needRingWrite = needWrite), writeTaken = writeTaken)
+        return out.copy(state = out.state.copy(needRingWrite = needWrite), delta = d.delta, writeTaken = d.writeTaken)
+    }
+
+    /**
+     * Manual adjust from the phone: set today's count of one zikr. Only the app's count changes;
+     * lastRingCount stays, so the next tap still credits (new ring count − last seen ring count).
+     */
+    fun setCount(plan: List<PlanItem>, s: DayState, zikrId: Long, value: Int): DayState {
+        val ns = s.copy(counts = s.counts + (zikrId to value.coerceIn(0, 1_000_000)))
+        return planChanged(plan, ns)
     }
 
     /** Ring long-press reset: credit the count before reset, then the ring is at 0. We do not rewrite the ring. */

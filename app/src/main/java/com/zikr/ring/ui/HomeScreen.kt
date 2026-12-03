@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +24,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -30,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zikr.ring.App
 import com.zikr.ring.ble.ConnState
+import com.zikr.ring.logic.PlanItem
 import com.zikr.ring.logic.ZikrLogic
 
 @Composable
@@ -41,10 +51,20 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
     val day = home.day
     val active = ZikrLogic.activeIndex(plan, day)
     val cs = MaterialTheme.colorScheme
+    val payMode by app.engine.payMode.collectAsStateWithLifecycle()
+    var adjusting by remember { mutableStateOf<PlanItem?>(null) }
 
     Box(modifier.background(Brush.verticalGradient(0f to cs.primaryContainer.copy(alpha = 0.55f), 0.45f to cs.background))) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
-            ScreenHeader("Zikr Ring", "Today · ${day.date}") { StatusPill(conn, battery) }
+            ScreenHeader("Zikr Ring", "Today · ${day.date}") { StatusPill(conn, null) }
+            battery?.let { b ->
+                val low = b <= 25
+                Pill("Ring battery $b%", dot = if (low) Palette.Bad else Palette.Ok)
+                if (low) SectionCard("Low battery", "Low battery: the ring vibration may stop. Charge the ring.") {}
+            }
+            plan.firstOrNull { it.id == payMode }?.let { z ->
+                SectionCard("Paying debt", "Ring counts now pay the debt of ${z.name}. Turn it off in the Debt tab.") {}
+            }
 
             if (requestBt != null) SectionCard("Bluetooth permission needed", "Today, Debt and Analysis work without it. The ring needs it.") {
                 Button(onClick = requestBt) { Text("Allow Bluetooth") }
@@ -98,7 +118,8 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
                 val done = c >= z.target
                 val isActive = i == active
                 Card(
-                    Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    onClick = { adjusting = z },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = if (isActive) cs.primaryContainer.copy(alpha = 0.45f).compositeOver(cs.surface) else cs.surfaceContainerLow),
                     elevation = CardDefaults.cardElevation(defaultElevation = if (isActive) 2.dp else 0.dp),
@@ -119,10 +140,47 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.Center) {
                 Text(
-                    "Resets at midnight (Asia/Dhaka) · Zikr Ring $APP_VERSION",
+                    "Tap a zikr to adjust its count · Resets at midnight (Asia/Dhaka) · $APP_VERSION",
                     style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                 )
             }
         }
     }
+    adjusting?.let { z -> AdjustDialog(z, day.countOf(z.id), onDismiss = { adjusting = null }) { v -> app.engine.adjust(z.id, v) } }
 }
+
+/** +1 / -1 / set / reset of today's count. Only the app's count changes, never the ring. */
+@Composable
+fun AdjustDialog(z: PlanItem, current: Int, onDismiss: () -> Unit, set: (Int) -> Unit) {
+    var text by remember { mutableStateOf(current.toString()) }
+    var confirmReset by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(z.name) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Today: $current / ${z.target}", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { set(current - 1); onDismiss() }, enabled = current > 0, modifier = Modifier.weight(1f)) { Text("−1") }
+                    FilledTonalButton(onClick = { set(current + 1); onDismiss() }, modifier = Modifier.weight(1f)) { Text("+1") }
+                }
+                OutlinedTextField(
+                    text, { text = it.filter(Char::isDigit).take(7) }, label = { Text("Set count to…") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth()) { Text("Reset to 0") }
+                Text("Only the app's count changes. The ring keeps its own number; new taps are still counted.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(enabled = text.toIntOrNull() != null, onClick = { set(text.toInt()); onDismiss() }) { Text("Set") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+    if (confirmReset) AlertDialog(
+        onDismissRequest = { confirmReset = false },
+        title = { Text("Reset ${z.name} to 0?") },
+        text = { Text("Today's count $current becomes 0. This is saved in the log.") },
+        confirmButton = { TextButton(onClick = { set(0); confirmReset = false; onDismiss() }) { Text("Reset") } },
+        dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+    )
+}
+

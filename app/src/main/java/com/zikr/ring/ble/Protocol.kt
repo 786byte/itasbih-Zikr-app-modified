@@ -24,6 +24,8 @@ object Protocol {
         const val SET_TIME = 0x01
         const val C03 = 0x03
         const val FIND_RING = 0x04
+        /** Ring to phone, 2 bytes, e.g. 55 00. GUESS: first byte = battery % (0x55 = 85). Check with the ring's own screen. */
+        const val BATTERY = 0x06
         const val BRIGHTNESS = 0x0D
         const val BIND = 0x1A
         const val HEALTH = 0x1D
@@ -76,6 +78,9 @@ object Protocol {
     /** Same shape the ring sends after a hand reset: time u32 | 00 00 00 00 00 00 07 00 00 00 00 00. */
     fun resetPayload(epochSeconds: Long): ByteArray =
         ByteArray(4).also { putU32(it, 0, epochSeconds) } + hex("00 00 00 00 00 00 07 00 00 00 00 00")
+
+    /** GUESS: battery percent = first payload byte of 0x06. */
+    fun batteryPercent(payload: ByteArray): Int? = payload.firstOrNull()?.let { it.toInt() and 0xFF }?.takeIf { it in 0..100 }
 
     fun findRingPayload(vibrations: Int) = byteArrayOf(vibrations.coerceIn(1, 255).toByte())
 

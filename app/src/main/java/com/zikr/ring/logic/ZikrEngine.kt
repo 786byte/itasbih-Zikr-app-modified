@@ -13,6 +13,7 @@ import com.zikr.ring.data.RingLog
 import com.zikr.ring.data.Zikr
 import com.zikr.ring.data.Dua
 import com.zikr.ring.data.TodoItem
+import com.zikr.ring.data.ZikrDay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -42,6 +43,7 @@ class ZikrEngine(
     private val conn: RingConnection,
     private val log: RingLog,
     private val scope: CoroutineScope,
+    private val debts: DebtRepo,
 ) {
     private val dao = db.dao()
     private val lock = Mutex()
@@ -60,6 +62,10 @@ class ZikrEngine(
     private val _labCount = MutableStateFlow<Int?>(null)
     val labCount: StateFlow<Int?> = _labCount
 
+    /** Pay-debt mode: ring counts go to this zikr's debt (-1 = off). */
+    private val _payMode = MutableStateFlow(prefs.payDebtZikrId)
+    val payMode: StateFlow<Long> = _payMode
+
     fun start() {
         if (jobs.isNotEmpty()) return
         jobs = listOf(
@@ -77,6 +83,7 @@ class ZikrEngine(
             AppDb.DEFAULT_PLAN.forEachIndexed { i, (n, t) -> dao.insert(Zikr(name = n, target = t, position = i)) }
         }
         seedOnce()
+        plan = dao.plan().map { PlanItem(it.id, it.name, it.target) }
         dao.dayState()?.let {
             day = DayState(it.date, ZikrLogic.decodeCounts(it.counts), it.extra, it.lastRingCount, it.needRingWrite, it.ringZikrId, it.ringTarget, it.writtenCount)
         }
@@ -133,7 +140,9 @@ class ZikrEngine(
             save(); return@withLock
         }
         ensureToday()
-        val out = ZikrLogic.onRingCount(plan, day, ringCount)
+        val d = ZikrLogic.ringDelta(day, ringCount)
+        val credit = d.delta - payDebt(d)
+        val out = ZikrLogic.applyRing(plan, day, ringCount, d, credit)
         val prevLast = day.lastRingCount
         when (out.writeTaken) {
             true -> log.add("Ring count $ringCount: ring TOOK the 0x39 count ${day.writtenCount}")
@@ -144,6 +153,11 @@ class ZikrEngine(
         if (out.ignored) log.add("Ring count $ringCount looks wrong (jump too big), ignored")
         day = out.state
         record(out, ringCount)
+        val extra = out.credits.filter { it.zikrId == null }.sumOf { it.amount }
+        if (extra > 0 && prefs.countExtraToDebt) {
+            val used = debts.payExtra(extra)
+            if (used > 0) log.add("$used extra counts paid the oldest debt")
+        }
         if (out.completed.isNotEmpty()) {
             val names = out.completed.joinToString { id -> plan.firstOrNull { it.id == id }?.name ?: "?" }
             log.add("Target reached: $names${if (out.finishedNow) " (all done for today)" else ""}")
@@ -175,15 +189,32 @@ class ZikrEngine(
         }
     }
 
-    /** Must hold [lock]. */
+    /** Pay-debt mode: part of the new counts pays the chosen zikr's debt. Returns the counts used. Must hold [lock]. */
+    private suspend fun payDebt(d: ZikrLogic.Delta): Int {
+        val id = _payMode.value
+        if (id < 0 || d.ignored || d.delta <= 0) return 0
+        val name = plan.firstOrNull { it.id == id }?.name ?: "?"
+        val used = debts.pay(id, name, d.delta, kind = "pay_mode")
+        if ((debts.totals()[id] ?: 0) == 0) {
+            log.add("Debt of $name is paid off: pay-debt mode off")
+            setPayModeLocked(-1)
+            conn.send(Cmd.FIND_RING, Protocol.findRingPayload(prefs.vibrations))
+        }
+        return used
+    }
+
+    /** Must hold [lock]. Closes finished days (shortfall to debt), then starts the new day. */
     private suspend fun ensureToday() {
         val d = today()
-        if (day.date == d) return
-        log.add("New day $d: back to zikr 1")
-        day = ZikrLogic.rollover(day, d)
-        dao.log(listOf(CountLog(time = System.currentTimeMillis(), day = d, kind = "event", note = "day start")))
-        writeRingIfNeeded()
-        save()
+        if (day.date != d) {
+            save() // final snapshot of the old day
+            log.add("New day $d: back to zikr 1")
+            day = ZikrLogic.rollover(day, d)
+            dao.log(listOf(CountLog(time = System.currentTimeMillis(), day = d, kind = "event", note = "day start")))
+            writeRingIfNeeded()
+            save()
+        }
+        if (plan.isNotEmpty() && prefs.lastClosedDay != LocalDate.parse(d).minusDays(1).toString()) debts.closeDays(plan, d)
     }
 
     private suspend fun midnightLoop() {
@@ -220,6 +251,34 @@ class ZikrEngine(
         }
     }
 
+    /** Manual adjust from Home: set today's count of one zikr (the ring is not touched). */
+    fun adjust(zikrId: Long, value: Int) {
+        scope.launch {
+            lock.withLock {
+                ensureToday()
+                val old = day.countOf(zikrId)
+                val name = plan.firstOrNull { it.id == zikrId }?.name ?: "?"
+                day = ZikrLogic.setCount(plan, day, zikrId, value)
+                val new = day.countOf(zikrId)
+                if (new == old) return@withLock
+                dao.log(listOf(CountLog(
+                    time = System.currentTimeMillis(), day = day.date, kind = "manual_adjust", ringCount = day.lastRingCount,
+                    zikrId = zikrId, zikrName = name, amount = new - old, note = "$old -> $new",
+                )))
+                log.add("Manual adjust $name: $old -> $new")
+                writeRingIfNeeded(); save(); publish()
+            }
+        }
+    }
+
+    fun setPayMode(zikrId: Long) { scope.launch { lock.withLock { setPayModeLocked(zikrId) } } }
+
+    private fun setPayModeLocked(zikrId: Long) {
+        prefs.payDebtZikrId = zikrId
+        _payMode.value = zikrId
+        log.add(if (zikrId < 0) "Pay-debt mode off" else "Pay-debt mode on for zikr $zikrId")
+    }
+
     fun resetToday() {
         scope.launch {
             lock.withLock {
@@ -236,9 +295,13 @@ class ZikrEngine(
         scope.launch { lock.withLock { day = day.copy(lastRingCount = -1, writtenCount = -1, needRingWrite = true); synced = false; save() } }
     }
 
-    private suspend fun save() = dao.saveDayState(
-        DayStateRow(0, day.date, ZikrLogic.encodeCounts(day.counts), day.extra, day.lastRingCount, day.needRingWrite, day.ringZikrId, day.ringTarget, day.writtenCount)
-    )
+    private suspend fun save() {
+        dao.saveDayState(
+            DayStateRow(0, day.date, ZikrLogic.encodeCounts(day.counts), day.extra, day.lastRingCount, day.needRingWrite, day.ringZikrId, day.ringTarget, day.writtenCount)
+        )
+        // daily totals for Debt and Analysis
+        if (plan.isNotEmpty()) db.worship().saveZikrDays(plan.map { ZikrDay(day.date, it.id, it.name, day.countOf(it.id), it.target) })
+    }
 
     private fun publish() { _home.value = HomeState(plan, day, synced) }
 }

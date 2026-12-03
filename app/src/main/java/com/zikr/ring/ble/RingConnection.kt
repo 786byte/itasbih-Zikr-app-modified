@@ -233,7 +233,10 @@ class RingConnection(
         }
         if (c.uuid != Protocol.NOTIFY_CHAR) return
         log.add("RX ${value.toHex()}")
-        assembler.feed(value).forEach { _frames.tryEmit(it) }
+        assembler.feed(value).forEach { f ->
+            if (f.cmd == Protocol.Cmd.BATTERY) Protocol.batteryPercent(f.payload)?.let { _battery.value = it }
+            _frames.tryEmit(f)
+        }
     }
 
     private suspend fun setUp(g: BluetoothGatt, n: BluetoothGattCharacteristic) {

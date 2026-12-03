@@ -166,4 +166,35 @@ class ZikrLogicTest {
         assertEquals(m, ZikrLogic.decodeCounts(ZikrLogic.encodeCounts(m)))
         assertEquals(emptyMap<Long, Int>(), ZikrLogic.decodeCounts(""))
     }
+
+    @Test fun manualSetAndResetKeepRingOffset() {
+        // Allahu at 50 (ring at 50), user sets it to 0
+        var s = fresh.copy(counts = mapOf(1L to 50), lastRingCount = 50)
+        s = ZikrLogic.setCount(plan, s, 1, 0)
+        assertEquals(0, s.countOf(1))
+        assertEquals(50, s.lastRingCount) // the ring is not reset
+        // the ring keeps counting from 50: next tap 51 credits 1
+        s = ZikrLogic.onRingCount(plan, s, 51).state
+        assertEquals(1, s.countOf(1))
+        // set exactly 300
+        s = ZikrLogic.setCount(plan, s, 1, 300)
+        s = ZikrLogic.onRingCount(plan, s, 53).state
+        assertEquals(302, s.countOf(1))
+    }
+
+    @Test fun manualSetToTargetSwitchesZikr() {
+        val s = ZikrLogic.afterRingWrite(fresh, RingTask(1, 0, 1000))
+        val n = ZikrLogic.setCount(plan, s, 1, 1000)
+        assertEquals(1, ZikrLogic.activeIndex(plan, n))
+        assertTrue(n.needRingWrite)
+    }
+
+    @Test fun payModeCreditsOnlyTheRest() {
+        val s = fresh.copy(lastRingCount = 100)
+        val d = ZikrLogic.ringDelta(s, 110)
+        assertEquals(10, d.delta)
+        val out = ZikrLogic.applyRing(plan, s, 110, d, credit = 4) // 6 went to debt
+        assertEquals(4, out.state.countOf(1))
+        assertEquals(110, out.state.lastRingCount)
+    }
 }

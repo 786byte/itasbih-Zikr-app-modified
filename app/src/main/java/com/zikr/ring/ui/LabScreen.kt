@@ -134,6 +134,11 @@ fun LabScreen(app: App, modifier: Modifier) {
                 listOf(0, 5, 20, 100).forEach { l -> FilledTonalButton(onClick = { send("Brightness $l", Cmd.BRIGHTNESS, Protocol.brightnessPayload(l)) }) { Text("$l") } }
             }
         }
+        SectionCard("Vibration test", "Find ring (0x04) with N vibrations; the ring's reply is shown under Live") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1, 5, 10).forEach { n -> Button(onClick = { send("Vibration test $n", Cmd.FIND_RING, Protocol.findRingPayload(n)) }) { Text("$n") } }
+            }
+        }
         SectionCard("Find ring (0x04)", "N vibrations") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(1, 10, 30, 100).forEach { n -> FilledTonalButton(onClick = { send("Find ring $n", Cmd.FIND_RING, Protocol.findRingPayload(n)) }) { Text("$n") } }

@@ -6,6 +6,7 @@ import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
@@ -84,6 +85,35 @@ interface ZikrDao {
     fun dayTotals(): Flow<List<DayTotal>>
 }
 
+/** Whole-database access for backup and restore. */
+@Dao
+interface BackupDao {
+    @Query("SELECT * FROM zikr") suspend fun zikr(): List<Zikr>
+    @Query("SELECT * FROM count_log ORDER BY id") suspend fun events(): List<CountLog>
+
+    @Query("DELETE FROM zikr") suspend fun clearZikr()
+    @Query("DELETE FROM day_state") suspend fun clearDayState()
+    @Query("DELETE FROM count_log") suspend fun clearEvents()
+    @Query("DELETE FROM prayer_day") suspend fun clearPrayers()
+    @Query("DELETE FROM todo_item") suspend fun clearTodos()
+    @Query("DELETE FROM todo_check") suspend fun clearTodoChecks()
+    @Query("DELETE FROM dua") suspend fun clearDuas()
+    @Query("DELETE FROM dua_check") suspend fun clearDuaChecks()
+    @Query("DELETE FROM zikr_day") suspend fun clearZikrDays()
+    @Query("DELETE FROM debt") suspend fun clearDebts()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putZikr(l: List<Zikr>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putDayState(s: DayStateRow)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putEvents(l: List<CountLog>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putPrayers(l: List<PrayerDay>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putTodos(l: List<TodoItem>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putTodoChecks(l: List<TodoCheck>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putDuas(l: List<Dua>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putDuaChecks(l: List<DuaCheck>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putZikrDays(l: List<ZikrDay>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putDebts(l: List<DebtRow>)
+}
+
 @Database(
     entities = [
         Zikr::class, DayStateRow::class, CountLog::class,
@@ -94,6 +124,7 @@ interface ZikrDao {
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): ZikrDao
     abstract fun worship(): WorshipDao
+    abstract fun backup(): BackupDao
 
     companion object {
         fun create(ctx: Context): AppDb =

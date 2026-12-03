@@ -63,6 +63,9 @@ class ZikrEngine(
     val labCount: StateFlow<Int?> = _labCount
 
     /** Pay-debt mode: ring counts go to this zikr's debt (-1 = off). */
+    /** Called after the day changed (used to start a backup). */
+    var onNewDay: (() -> Unit)? = null
+
     private val _payMode = MutableStateFlow(prefs.payDebtZikrId)
     val payMode: StateFlow<Long> = _payMode
 
@@ -213,6 +216,8 @@ class ZikrEngine(
             dao.log(listOf(CountLog(time = System.currentTimeMillis(), day = d, kind = "event", note = "day start")))
             writeRingIfNeeded()
             save()
+            if (plan.isNotEmpty()) debts.closeDays(plan, d)
+            onNewDay?.invoke()
         }
         if (plan.isNotEmpty() && prefs.lastClosedDay != LocalDate.parse(d).minusDays(1).toString()) debts.closeDays(plan, d)
     }

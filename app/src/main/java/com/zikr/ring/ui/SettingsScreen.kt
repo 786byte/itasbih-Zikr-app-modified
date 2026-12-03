@@ -90,6 +90,8 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
             }
         }
 
+        BackupCard(app)
+
         SectionCard("Zikr and ring tools") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = openPlan) { Text("Edit zikr plan") }

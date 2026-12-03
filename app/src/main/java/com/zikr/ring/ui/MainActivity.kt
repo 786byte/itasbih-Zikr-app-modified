@@ -2,7 +2,9 @@ package com.zikr.ring.ui
 
 import android.Manifest
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -10,16 +12,20 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -41,19 +47,34 @@ import com.zikr.ring.service.RingService
 
 enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Filled.Home),
-    Plan("Plan", Icons.Filled.List),
-    History("History", Icons.Filled.DateRange),
-    Lab("Lab", Icons.Filled.Build),
+    Today("Today", Icons.Filled.CheckCircle),
+    Debt("Debt", Icons.Filled.List),
+    Analysis("Analysis", Icons.Filled.DateRange),
     Settings("Settings", Icons.Filled.Settings),
 }
 
+/** Screens opened on top of a tab (with a back button). */
+enum class Sub(val title: String) { Plan("Zikr plan"), Lab("Lab"), Duas("My duas") }
+
 class MainActivity : ComponentActivity() {
+    private val startTab = mutableStateOf<Tab?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as App
-        setContent { AppTheme { Root(app) } }
+        startTab.value = tabFrom(intent)
+        setContent { AppTheme { Root(app, startTab) } }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        tabFrom(intent)?.let { startTab.value = it }
+    }
+
+    private fun tabFrom(i: Intent?) = i?.getStringExtra(EXTRA_TAB)?.let { n -> Tab.entries.firstOrNull { it.name == n } }
+
+    companion object { const val EXTRA_TAB = "tab" }
 }
 
 private fun neededPermissions(): Array<String> {
@@ -65,7 +86,7 @@ private fun neededPermissions(): Array<String> {
 }
 
 @Composable
-private fun Root(app: App) {
+private fun Root(app: App, startTab: androidx.compose.runtime.MutableState<Tab?>) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var granted by remember { mutableStateOf(app.conn.hasPermissions()) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -77,32 +98,40 @@ private fun Root(app: App) {
         if (granted) RingService.start(ctx) else launcher.launch(neededPermissions())
     }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var sub by rememberSaveable { mutableStateOf<Sub?>(null) }
+    LaunchedEffect(startTab.value) { startTab.value?.let { tab = it; sub = null; startTab.value = null } }
+    BackHandler(enabled = sub != null) { sub = null }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
             Tab.entries.forEach { t ->
-                NavigationBarItem(selected = tab == t, onClick = { tab = t }, icon = { Icon(t.icon, null) }, label = { Text(t.label) })
+                NavigationBarItem(selected = tab == t && sub == null, onClick = { tab = t; sub = null }, icon = { Icon(t.icon, null) }, label = { Text(t.label) })
             }
         }
     }) { pad ->
         val m = Modifier.padding(pad).fillMaxSize()
-        if (!granted) {
-            Column(m.padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                ProgressRing(0f, 160.dp) { Text("☾", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.primary) }
-                Text("Zikr Ring", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 16.dp))
-                VersionTag()
-                Text("Bluetooth permission is needed to talk to the ring.", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 16.dp))
-                Button(onClick = { launcher.launch(neededPermissions()) }, modifier = Modifier.padding(top = 16.dp)) { Text("Grant permission") }
-                Text("If Android does not ask again, allow it in system Settings > Apps > Zikr Ring.", Modifier.padding(top = 16.dp))
+        val s = sub
+        if (s != null) {
+            Column(m) {
+                Row(Modifier.padding(start = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { sub = null }) { Icon(Icons.Filled.ArrowBack, "Back") }
+                    Text(s.title, style = MaterialTheme.typography.titleMedium)
+                }
+                val sm = Modifier.weight(1f).fillMaxWidth()
+                when (s) {
+                    Sub.Plan -> PlanScreen(app, sm)
+                    Sub.Lab -> LabScreen(app, sm)
+                    Sub.Duas -> DuasScreen(app, sm)
+                }
             }
             return@Scaffold
         }
         when (tab) {
-            Tab.Home -> HomeScreen(app, m)
-            Tab.Plan -> PlanScreen(app, m)
-            Tab.History -> HistoryScreen(app, m)
-            Tab.Lab -> LabScreen(app, m)
-            Tab.Settings -> SettingsScreen(app, m)
+            Tab.Home -> HomeScreen(app, m, requestBt = if (granted) null else ({ launcher.launch(neededPermissions()) }), openPlan = { sub = Sub.Plan })
+            Tab.Today -> TodayScreen(app, m, openDuas = { sub = Sub.Duas })
+            Tab.Debt -> DebtScreen(app, m)
+            Tab.Analysis -> AnalysisScreen(app, m)
+            Tab.Settings -> SettingsScreen(app, m, openLab = { sub = Sub.Lab }, openPlan = { sub = Sub.Plan })
         }
     }
 }

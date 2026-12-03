@@ -17,6 +17,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,14 +41,15 @@ import com.zikr.ring.BuildConfig
 import com.zikr.ring.ble.FoundDevice
 import com.zikr.ring.ble.Protocol
 import com.zikr.ring.ble.Protocol.Cmd
+import com.zikr.ring.service.Reminder
 import com.zikr.ring.service.RingService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(app: App, modifier: Modifier) {
+fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val conn by app.conn.state.collectAsStateWithLifecycle()
@@ -59,6 +64,38 @@ fun SettingsScreen(app: App, modifier: Modifier) {
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
         ScreenHeader("Settings") { StatusPill(conn, null) }
+
+        SectionCard("Today reminder", "A notification in the evening if today's checklist is not complete.") {
+            var on by remember { mutableStateOf(app.prefs.reminderOn) }
+            var minutes by remember { mutableStateOf(app.prefs.reminderMinutes) }
+            var pickTime by remember { mutableStateOf(false) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Remind me at %02d:%02d".format(minutes / 60, minutes % 60), Modifier.weight(1f))
+                Switch(on, { on = it; app.prefs.reminderOn = it; Reminder.schedule(ctx) })
+            }
+            OutlinedButton(onClick = { pickTime = true }) { Text("Change time") }
+            if (pickTime) {
+                val st = rememberTimePickerState(minutes / 60, minutes % 60, is24Hour = false)
+                AlertDialog(
+                    onDismissRequest = { pickTime = false },
+                    text = { TimePicker(st) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            minutes = st.hour * 60 + st.minute; app.prefs.reminderMinutes = minutes
+                            Reminder.schedule(ctx); pickTime = false
+                        }) { Text("OK") }
+                    },
+                    dismissButton = { TextButton(onClick = { pickTime = false }) { Text("Cancel") } },
+                )
+            }
+        }
+
+        SectionCard("Zikr and ring tools") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = openPlan) { Text("Edit zikr plan") }
+                FilledTonalButton(onClick = openLab) { Text("Lab (raw commands)") }
+            }
+        }
 
         SectionCard("Ring", "Unpair the ring from the original app first, so it is free to connect here.") {
             Text(deviceName ?: "No ring chosen", style = MaterialTheme.typography.titleMedium)

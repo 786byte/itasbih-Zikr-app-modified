@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -31,7 +33,7 @@ import com.zikr.ring.ble.ConnState
 import com.zikr.ring.logic.ZikrLogic
 
 @Composable
-fun HomeScreen(app: App, modifier: Modifier) {
+fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan: () -> Unit) {
     val home by app.engine.home.collectAsStateWithLifecycle()
     val conn by app.conn.state.collectAsStateWithLifecycle()
     val battery by app.conn.battery.collectAsStateWithLifecycle()
@@ -44,6 +46,10 @@ fun HomeScreen(app: App, modifier: Modifier) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
             ScreenHeader("Zikr Ring", "Today · ${day.date}") { StatusPill(conn, battery) }
 
+            if (requestBt != null) SectionCard("Bluetooth permission needed", "Today, Debt and Analysis work without it. The ring needs it.") {
+                Button(onClick = requestBt) { Text("Allow Bluetooth") }
+                Text("If Android does not ask again, allow it in system Settings > Apps > Zikr Ring.", style = MaterialTheme.typography.bodySmall)
+            }
             if (conn == ConnState.Ready && !home.synced) {
                 Pill("Tap the ring once to sync its count", dot = Palette.Warn, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
@@ -83,7 +89,10 @@ fun HomeScreen(app: App, modifier: Modifier) {
                 }
             }
 
-            Text("TODAY'S PLAN", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Text("TODAY'S PLAN", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
+                TextButton(onClick = openPlan) { Text("Edit plan") }
+            }
             plan.forEachIndexed { i, z ->
                 val c = day.countOf(z.id)
                 val done = c >= z.target

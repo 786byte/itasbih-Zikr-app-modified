@@ -84,13 +84,20 @@ interface ZikrDao {
     fun dayTotals(): Flow<List<DayTotal>>
 }
 
-@Database(entities = [Zikr::class, DayStateRow::class, CountLog::class], version = 2, exportSchema = false)
+@Database(
+    entities = [
+        Zikr::class, DayStateRow::class, CountLog::class,
+        PrayerDay::class, TodoItem::class, TodoCheck::class, Dua::class, DuaCheck::class, ZikrDay::class, DebtRow::class,
+    ],
+    version = 3, exportSchema = false,
+)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): ZikrDao
+    abstract fun worship(): WorshipDao
 
     companion object {
         fun create(ctx: Context): AppDb =
-            Room.databaseBuilder(ctx, AppDb::class.java, "zikr.db").addMigrations(MIGRATION_1_2).build()
+            Room.databaseBuilder(ctx, AppDb::class.java, "zikr.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
 
         /** v0.2: remember the count we wrote with 0x39 until a tap confirms it. Keeps plan and history. */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -99,10 +106,28 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** v0.3: worship checklist, to-do, duas, daily zikr totals, debt. Existing data is kept. */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf(
+                    "CREATE TABLE IF NOT EXISTS `prayer_day` (`day` TEXT NOT NULL, `fajr` INTEGER NOT NULL, `dhuhr` INTEGER NOT NULL, `asr` INTEGER NOT NULL, `maghrib` INTEGER NOT NULL, `isha` INTEGER NOT NULL, `quran` INTEGER NOT NULL, `quranPages` INTEGER, `quranMinutes` INTEGER, PRIMARY KEY(`day`))",
+                    "CREATE TABLE IF NOT EXISTS `todo_item` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `position` INTEGER NOT NULL)",
+                    "CREATE TABLE IF NOT EXISTS `todo_check` (`day` TEXT NOT NULL, `itemId` INTEGER NOT NULL, PRIMARY KEY(`day`, `itemId`))",
+                    "CREATE TABLE IF NOT EXISTS `dua` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `text` TEXT NOT NULL, `source` TEXT NOT NULL, `note` TEXT NOT NULL, `schedule` INTEGER NOT NULL, `days` INTEGER NOT NULL, `created` INTEGER NOT NULL)",
+                    "CREATE TABLE IF NOT EXISTS `dua_check` (`day` TEXT NOT NULL, `duaId` INTEGER NOT NULL, PRIMARY KEY(`day`, `duaId`))",
+                    "CREATE TABLE IF NOT EXISTS `zikr_day` (`day` TEXT NOT NULL, `zikrId` INTEGER NOT NULL, `name` TEXT NOT NULL, `done` INTEGER NOT NULL, `target` INTEGER NOT NULL, PRIMARY KEY(`day`, `zikrId`))",
+                    "CREATE TABLE IF NOT EXISTS `debt` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `zikrId` INTEGER NOT NULL, `zikrName` TEXT NOT NULL, `day` TEXT NOT NULL, `amount` INTEGER NOT NULL, `kind` TEXT NOT NULL, `time` INTEGER NOT NULL, `note` TEXT)",
+                ).forEach(db::execSQL)
+            }
+        }
+
         val DEFAULT_PLAN = listOf(
             "Astaghfirullah Lazim" to 1000,
             "Sallallahu Alaihi Wasallam" to 1000,
             "Alhamdulillah Ya Hamid" to 1000,
         )
+
+        /** Examples, added once. The user can rename or delete them. */
+        val DEFAULT_TODOS = listOf("Sunnah / Nafl", "Tahajjud", "Morning azkar", "Evening azkar", "Dua before sleep")
     }
 }

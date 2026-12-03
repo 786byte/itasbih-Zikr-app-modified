@@ -23,6 +23,7 @@ object Palette {
     val GoldLight = Color(0xFFE8C766)
     val Cream = Color(0xFFF7F3EA)
     val Ok = Color(0xFF2E9E6A)
+    val Jamaat = Color(0xFF3A86C8)
     val Warn = Color(0xFFD08A1E)
     val Bad = Color(0xFFC2453B)
 }

@@ -11,6 +11,8 @@ import com.zikr.ring.data.DayStateRow
 import com.zikr.ring.data.Prefs
 import com.zikr.ring.data.RingLog
 import com.zikr.ring.data.Zikr
+import com.zikr.ring.data.Dua
+import com.zikr.ring.data.TodoItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -74,11 +76,26 @@ class ZikrEngine(
         if (dao.plan().isEmpty()) {
             AppDb.DEFAULT_PLAN.forEachIndexed { i, (n, t) -> dao.insert(Zikr(name = n, target = t, position = i)) }
         }
+        seedOnce()
         dao.dayState()?.let {
             day = DayState(it.date, ZikrLogic.decodeCounts(it.counts), it.extra, it.lastRingCount, it.needRingWrite, it.ringZikrId, it.ringTarget, it.writtenCount)
         }
         ensureToday()
         publish()
+    }
+
+    /** v0.3 first run (also after an update): example to-dos, one example dua, debt starts today. */
+    private suspend fun seedOnce() {
+        if (prefs.seeded) return
+        val w = db.worship()
+        if (w.todos().isEmpty()) AppDb.DEFAULT_TODOS.forEachIndexed { i, n -> w.insertTodo(TodoItem(name = n, position = i)) }
+        if (w.duas().isEmpty()) w.insertDua(
+            Dua(title = "Surah Al-Mulk", text = "Surah 67 (Al-Mulk)", schedule = 2, days = Checklist.bit(java.time.DayOfWeek.FRIDAY), note = "Example: edit or delete it.")
+        )
+        val t = today()
+        if (prefs.debtStart == null) prefs.debtStart = t
+        if (prefs.lastClosedDay == null) prefs.lastClosedDay = LocalDate.parse(t).minusDays(1).toString()
+        prefs.seeded = true
     }
 
     private suspend fun onPlan(list: List<Zikr>) = lock.withLock {

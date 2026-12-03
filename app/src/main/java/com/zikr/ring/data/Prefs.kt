@@ -27,4 +27,73 @@ class Prefs(ctx: Context) {
     var sendBindToken: Boolean
         get() = sp.getBoolean("bind", false)
         set(v) = sp.edit().putBoolean("bind", v).apply()
+
+    // ---- v0.3 ----
+    private fun str(k: String) = sp.getString(k, null)
+    private fun put(k: String, v: String?) = sp.edit().putString(k, v).apply()
+
+    /** Evening reminder if the Today checklist is not complete. */
+    var reminderOn: Boolean
+        get() = sp.getBoolean("reminderOn", false)
+        set(v) = sp.edit().putBoolean("reminderOn", v).apply()
+    /** Minutes after midnight, local time. */
+    var reminderMinutes: Int
+        get() = sp.getInt("reminderMinutes", 21 * 60)
+        set(v) = sp.edit().putInt("reminderMinutes", v).apply()
+
+    /** When all of today's targets are done, extra ring counts pay the oldest debt. */
+    var countExtraToDebt: Boolean
+        get() = sp.getBoolean("extraToDebt", true)
+        set(v) = sp.edit().putBoolean("extraToDebt", v).apply()
+    /** Days before this date never create debt. Set to the first day the app runs. */
+    var debtStart: String?
+        get() = str("debtStart")
+        set(v) = put("debtStart", v)
+    /** Last day whose shortfall was turned into debt. */
+    var lastClosedDay: String?
+        get() = str("lastClosed")
+        set(v) = put("lastClosed", v)
+    /** Pay-debt mode: ring counts go to this zikr's debt (-1 = off). */
+    var payDebtZikrId: Long
+        get() = sp.getLong("payDebt", -1)
+        set(v) = sp.edit().putLong("payDebt", v).apply()
+
+    /** Backup target chosen with the system picker (a file or a folder). */
+    var backupUri: String?
+        get() = str("backupUri")
+        set(v) = put("backupUri", v)
+    var backupIsFolder: Boolean
+        get() = sp.getBoolean("backupFolder", false)
+        set(v) = sp.edit().putBoolean("backupFolder", v).apply()
+    var lastBackupTime: Long
+        get() = sp.getLong("backupTime", 0)
+        set(v) = sp.edit().putLong("backupTime", v).apply()
+    var lastBackupMsg: String?
+        get() = str("backupMsg")
+        set(v) = put("backupMsg", v)
+    var lastBackupOk: Boolean
+        get() = sp.getBoolean("backupOk", false)
+        set(v) = sp.edit().putBoolean("backupOk", v).apply()
+
+    var seeded: Boolean
+        get() = sp.getBoolean("seededV3", false)
+        set(v) = sp.edit().putBoolean("seededV3", v).apply()
+
+    /** Settings that go into the backup JSON (no device address, nothing personal). */
+    fun exportable(): Map<String, Any?> = mapOf(
+        "vibrations" to vibrations, "brightness" to brightness, "taskVib" to taskVib,
+        "reminderOn" to reminderOn, "reminderMinutes" to reminderMinutes,
+        "countExtraToDebt" to countExtraToDebt, "debtStart" to debtStart, "lastClosedDay" to lastClosedDay,
+    )
+
+    fun import(m: Map<String, Any?>) {
+        (m["vibrations"] as? Number)?.let { vibrations = it.toInt() }
+        (m["brightness"] as? Number)?.let { brightness = it.toInt() }
+        (m["taskVib"] as? Number)?.let { taskVib = it.toInt() }
+        (m["reminderOn"] as? Boolean)?.let { reminderOn = it }
+        (m["reminderMinutes"] as? Number)?.let { reminderMinutes = it.toInt() }
+        (m["countExtraToDebt"] as? Boolean)?.let { countExtraToDebt = it }
+        (m["debtStart"] as? String)?.let { debtStart = it }
+        (m["lastClosedDay"] as? String)?.let { lastClosedDay = it }
+    }
 }

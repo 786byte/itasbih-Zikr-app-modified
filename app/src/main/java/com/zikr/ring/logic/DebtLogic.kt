@@ -34,12 +34,19 @@ object DebtLogic {
     fun total(rows: List<DebtRow>): Int = maxOf(0, rows.sumOf { it.amount })
 
     /** What is still unpaid of each day that created debt (oldest paid first). */
-    fun outstanding(rows: List<DebtRow>): List<Pair<String, Int>> {
+    fun outstanding(rows: List<DebtRow>): List<Pair<String, Int>> =
+        unpaid(rows).mapNotNull { (r, left) -> if (left > 0) r.day to left else null }
+
+    /** Unpaid part of every positive row, by row id (saved rows only). */
+    fun leftByRow(rows: List<DebtRow>): Map<Long, Int> = unpaid(rows).associate { (r, left) -> r.id to left }
+
+    /** Positive rows, oldest first, each with its unpaid part (payments cover the oldest day first). */
+    private fun unpaid(rows: List<DebtRow>): List<Pair<DebtRow, Int>> {
         var credit = -rows.filter { it.amount < 0 }.sumOf { it.amount }
-        return rows.filter { it.amount > 0 }.sortedWith(compareBy({ it.day }, { it.id })).mapNotNull { r ->
+        return rows.filter { it.amount > 0 }.sortedWith(compareBy({ it.day }, { it.id })).map { r ->
             val paid = minOf(credit, r.amount)
             credit -= paid
-            if (r.amount - paid > 0) r.day to (r.amount - paid) else null
+            r to r.amount - paid
         }
     }
 
@@ -65,5 +72,17 @@ object DebtLogic {
     fun setTo(rows: List<DebtRow>, value: Int, zikrId: Long, zikrName: String, day: String, kind: String = "edit"): DebtRow? {
         val diff = value.coerceAtLeast(0) - total(rows)
         return if (diff == 0) null else DebtRow(zikrId = zikrId, zikrName = zikrName, day = day, amount = diff, kind = kind)
+    }
+
+    /** Kinds that create debt for a day (shown as dated rows in the Debt tab). */
+    val DATED = setOf("shortfall", "added", "edit")
+
+    /**
+     * After a dated row was lowered below what was already paid, the ledger sum would be negative and would
+     * silently swallow future debt. Returns a row that brings the sum back to 0, or null.
+     */
+    fun balance(rows: List<DebtRow>, zikrId: Long, zikrName: String, day: String): DebtRow? {
+        val sum = rows.sumOf { it.amount }
+        return if (sum >= 0) null else DebtRow(zikrId = zikrId, zikrName = zikrName, day = day, amount = -sum, kind = "edit", note = "payments above the edited debt dropped")
     }
 }

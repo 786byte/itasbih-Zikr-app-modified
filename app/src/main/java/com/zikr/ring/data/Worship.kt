@@ -73,7 +73,8 @@ data class ZikrDay(val day: String, val zikrId: Long, val name: String, val done
 /**
  * Qaza debt ledger. Total debt of a zikr = SUM(amount).
  * kind: shortfall (+, one row per day), extra (−, extra ring counts), payment (−, manual or pay mode),
- * edit (±, set to a number), forgive (−).
+ * edit (±, set to a number), forgive (−), added (+, "Add debt" for a chosen day).
+ * A dated row the user deletes keeps amount 0, so the day is never closed again.
  */
 @Entity(tableName = "debt")
 data class DebtRow(
@@ -134,4 +135,5 @@ interface WorshipDao {
     @Query("SELECT * FROM debt ORDER BY day, id") fun debtFlow(): Flow<List<DebtRow>>
     @Query("SELECT * FROM debt ORDER BY day, id") suspend fun debts(): List<DebtRow>
     @Query("SELECT * FROM debt WHERE zikrId = :zikrId ORDER BY day, id") suspend fun debtsOf(zikrId: Long): List<DebtRow>
+    @Query("UPDATE debt SET amount = :amount, note = :note WHERE id = :id") suspend fun setDebtAmount(id: Long, amount: Int, note: String?)
 }

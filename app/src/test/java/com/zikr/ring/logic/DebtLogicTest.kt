@@ -52,4 +52,23 @@ class DebtLogicTest {
         assertEquals(0, DebtLogic.total(rows + forgive))
         assertNull(DebtLogic.setTo(rows, 300, 1, "z", "2026-12-03"))
     }
+
+    @Test fun leftByRowPaysOldestRowFirst() {
+        val rows = listOf(
+            DebtRow(1, 1, "D", "2026-12-03", 100, "shortfall"),
+            DebtRow(2, 1, "D", "2026-12-04", 250, "shortfall"),
+            DebtRow(3, 1, "D", "2026-12-04", -130, "payment"),
+        )
+        assertEquals(mapOf(1L to 0, 2L to 220), DebtLogic.leftByRow(rows))
+    }
+
+    @Test fun loweringAPaidRowDoesNotSwallowFutureDebt() {
+        // 3 Dec: 100 fully paid, then the row is edited down to 40 -> ledger sum -60
+        val rows = listOf(DebtRow(1, 1, "D", "2026-12-03", 40, "shortfall"), DebtRow(2, 1, "D", "2026-12-04", -100, "payment"))
+        val b = DebtLogic.balance(rows, 1, "D", "2026-12-05")!!
+        assertEquals(60, b.amount)
+        val next = rows + b + DebtRow(4, 1, "D", "2026-12-05", 30, "shortfall")
+        assertEquals(30, DebtLogic.total(next))
+        assertEquals(null, DebtLogic.balance(listOf(DebtRow(1, 1, "D", "2026-12-03", 40, "shortfall")), 1, "D", "x"))
+    }
 }

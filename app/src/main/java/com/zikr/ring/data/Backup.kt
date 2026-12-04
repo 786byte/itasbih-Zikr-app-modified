@@ -53,13 +53,14 @@ object Backup {
     }
 
     private val timeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-    fun csv(events: List<CountLog>) = BackupCodec.csv(events) { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(timeFmt) }
+    fun csv(events: List<CountLog>, debts: List<DebtRow>) =
+        BackupCodec.csv(events, debts) { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(timeFmt) }
 
     /** Writes the local copy and then the chosen document(s). Saves the result for Settings. */
     suspend fun run(app: App): Boolean {
         val data = collect(app)
         val json = BackupCodec.toJson(data)
-        val csv = csv(data.events)
+        val csv = csv(data.events, data.debts)
         val dir = localDir(app)
         File(dir, JSON_NAME).writeText(json)
         File(dir, CSV_NAME).writeText(csv)

@@ -42,8 +42,9 @@ Tabs at the bottom: **Home | Today | Debt | Analysis | Settings**.
   Optional evening reminder (Settings → Today reminder) when the day is not complete.
 - **Duas** (Today → **My duas**): save a dua you heard at a mahfil or anywhere else, with its title, text (Arabic/Bangla/English), source and a note.
   Schedule it as **No schedule**, **Daily** or **Weekly on chosen days**. Example given on first start: Surah Al-Mulk every Friday. Due duas show on Today with a checkbox. Search by any word.
-- **Debt (Qaza)**: per zikr, today's done / target / remaining, the total debt and the days it came from.
-  **Pay** (type an amount), **Pay with ring** (ring counts go to that debt until it is 0), **Edit** (set the total), **Forgive** (asks first). Rules: **Count extra to debt** and **Debt start date**.
+- **Debt (Qaza)**: the total debt of all zikr at the top. Below, one card per zikr (any zikr you add too) with today's done / left, its own total and its debt by day ("3 Dec: 100", "4 Dec: 250", with "paid" or "40 left").
+  Tap a dated row to change its number or delete it. Tap the total to set the debt to a number. **Add debt** (pick a day and an amount), **Clear debt** (asks first), **Pay**, **Pay with ring**.
+  Every change is saved as a `debt` event with the old and new value and the time.
 - **Analysis** (range 7 / 30 / 90 days / all): prayer %, jamaat %, mosque %, missed prayers, streaks of days with all five prayers; Quran days, pages and minutes;
   zikr bars per day with average and best day; the debt trend; and a month calendar coloured by how complete each day was.
 - **Settings**: Today reminder, **Backup**, Edit zikr plan, Lab, the ring (scan / forget), vibrations at a target, brightness, advanced, About (version).
@@ -62,7 +63,8 @@ Tabs at the bottom: **Home | Today | Debt | Analysis | Settings**.
 - At midnight (or the next time the app runs, if the phone was off), each zikr's shortfall for that day becomes a debt row for that day. Days the app never ran count as 0 done, so the full target becomes debt.
 - **Count extra to debt** (default on): once all of today's targets are done, extra ring counts pay the **oldest** debt first, across all zikr.
 - **Debt start date** (default: the day you install v0.3): days before it never create debt. Moving it earlier creates debt for those days now.
-- Every payment, edit and forgive is its own row, and is also written to the count log as a `debt` event, so nothing is lost.
+- Every payment, edit, add and clear is its own row (or a changed row), and is also written to the count log as a `debt` event ("debt of 2026-12-03 100 -> 80"), so nothing is lost.
+- A deleted dated row is kept with amount 0, so that day never creates debt again.
 
 ## Backup (Google Drive, without internet permission)
 
@@ -75,7 +77,7 @@ The app never goes online. It writes the backup through Android's file picker (S
 
 What is written:
 - `zikr-ring-backup.json`: everything (plan, today's state, zikr per day, debt rows, prayers, Quran, to-dos, duas, the count/event log and settings). The ring's Bluetooth address is not included.
-- `zikr-ring-count-log.csv` (folder mode only): `time, day, kind, ring_count, zikr, amount, note`.
+- `zikr-ring-count-log.csv` (folder mode only, also **Export CSV**): `time, day, kind, ring_count, zikr, amount, note`. All events first, then every dated debt row (kind `debt_shortfall`, `debt_payment`, `debt_added`, …, with the day it is for).
 
 When it runs: after a change (at most once a minute) and at day end. A copy is always kept on the phone first (app storage, `backup/`); if writing to Drive fails, it retries later.
 **Back up now**, **Export CSV** (save anywhere), **Share backup** (send the JSON with any app) and **Restore…** (pick a backup JSON; it asks first and saves the current data as `before-restore.json` in the phone copy before replacing it).

@@ -68,10 +68,33 @@ class DebtRepo(private val db: AppDb, private val prefs: Prefs, private val log:
     }
 
     suspend fun setTo(zikrId: Long, name: String, value: Int) = lock.withLock {
-        DebtLogic.setTo(w.debtsOf(zikrId), value, zikrId, name, today())?.let { r -> write(listOf(r)) { "debt set to $value" } }
+        val old = DebtLogic.total(w.debtsOf(zikrId))
+        DebtLogic.setTo(w.debtsOf(zikrId), value, zikrId, name, today())?.let { r -> write(listOf(r)) { "total debt $old -> ${value.coerceAtLeast(0)}" } }
     }
 
+    /** "Clear debt": the zikr's debt becomes 0. */
     suspend fun forgive(zikrId: Long, name: String) = lock.withLock {
-        DebtLogic.setTo(w.debtsOf(zikrId), 0, zikrId, name, today(), kind = "forgive")?.let { r -> write(listOf(r)) { "debt forgiven" } }
+        val old = DebtLogic.total(w.debtsOf(zikrId))
+        DebtLogic.setTo(w.debtsOf(zikrId), 0, zikrId, name, today(), kind = "forgive")?.let { r -> write(listOf(r)) { "debt cleared $old -> 0" } }
     }
+
+    /** "Add debt" for a chosen day. */
+    suspend fun add(zikrId: Long, name: String, day: String, amount: Int) = lock.withLock {
+        if (amount <= 0) return@withLock
+        write(listOf(DebtRow(zikrId = zikrId, zikrName = name, day = day, amount = amount, kind = "added"))) { "debt added for $day: 0 -> $amount" }
+    }
+
+    /** Change the number of one dated row (0 = delete; the row stays so the day is not closed again). */
+    suspend fun editRow(row: DebtRow, amount: Int) = lock.withLock {
+        val new = amount.coerceAtLeast(0)
+        if (new == row.amount) return@withLock
+        val note = "debt of ${row.day} ${row.amount} -> $new${if (new == 0) " (deleted)" else ""}"
+        w.setDebtAmount(row.id, new, note)
+        event(row.zikrId, row.zikrName, new - row.amount, note)
+        log.add("Debt row edited: ${row.zikrName} $note")
+        DebtLogic.balance(w.debtsOf(row.zikrId), row.zikrId, row.zikrName, today())?.let { b -> write(listOf(b)) { b.note!! } }
+    }
+
+    private suspend fun event(zikrId: Long, name: String, amount: Int, note: String) =
+        db.dao().log(listOf(CountLog(time = System.currentTimeMillis(), day = today(), kind = "debt", zikrId = zikrId, zikrName = name, amount = amount, note = note)))
 }

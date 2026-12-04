@@ -44,4 +44,17 @@ class BackupCodecTest {
         assertEquals("T5,2026-12-03,manual_adjust,903,\"Astaghfirullah Lazim\",-50,\"950 -> 900\"", csv[1])
         assertTrue(csv[2].startsWith("T6,2026-12-03,event,,"))
     }
+
+    @Test fun csvHasTheDatedDebtRows() {
+        val csv = BackupCodec.csv(sample.events, sample.debts) { "T$it" }.lines()
+        assertTrue(csv.contains("T123,2026-12-02,debt_shortfall,,\"Astaghfirullah Lazim\",100,\"\""))
+        assertTrue(csv.contains("T456,2026-12-03,debt_extra,,\"Astaghfirullah Lazim\",-40,\"x\""))
+    }
+
+    @Test fun jsonKeepsDebtRowsAndEvents() {
+        val back = BackupCodec.fromJson(BackupCodec.toJson(sample))
+        assertEquals(sample.debts, back.debts)
+        assertEquals(sample.events, back.events)
+        assertEquals("1", back.dayState!!.vibrated)
+    }
 }

@@ -118,12 +118,12 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
                 Text("TODAY'S PLAN", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
                 TextButton(onClick = openPlan) { Text("Edit plan") }
             }
-            plan.forEachIndexed { i, z ->
+            ReorderColumn(plan, key = { it.id }, onMoved = { l -> app.engine.reorder(l.map { it.id }) }) { z, i, drag ->
                 val c = day.countOf(z.id)
                 val done = c >= z.target
-                val isActive = i == active
+                val isActive = z.id == plan.getOrNull(active)?.id
                 Card(
-                    onClick = { adjusting = z },
+                    onClick = { if (!drag.justDragged()) adjusting = z },
                     modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = if (isActive) cs.primaryContainer.copy(alpha = 0.45f).compositeOver(cs.surface) else cs.surfaceContainerLow),
@@ -140,12 +140,13 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
                             Spacer(Modifier.height(8.dp))
                             Bar(if (z.target > 0) c.toFloat() / z.target else 1f, if (done) cs.secondary else cs.primary)
                         }
+                        DragHandle(Modifier.padding(start = 10.dp))
                     }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.Center) {
                 Text(
-                    "Tap a zikr to adjust its count · Resets at midnight (Asia/Dhaka) · $APP_VERSION",
+                    "Tap a zikr to adjust its count · Long-press to reorder · Resets at midnight (Asia/Dhaka) · $APP_VERSION",
                     style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                 )
             }

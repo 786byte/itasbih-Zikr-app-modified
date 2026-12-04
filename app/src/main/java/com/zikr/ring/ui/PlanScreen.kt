@@ -1,19 +1,17 @@
 package com.zikr.ring.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,18 +46,12 @@ fun PlanScreen(app: App, modifier: Modifier) {
     var editing by remember { mutableStateOf<Zikr?>(null) }
     var deleting by remember { mutableStateOf<Zikr?>(null) }
 
-    fun move(i: Int, by: Int) = scope.launch {
-        val l = plan.toMutableList()
-        val j = i + by
-        if (j !in l.indices) return@launch
-        l.add(j, l.removeAt(i))
-        dao.update(*l.mapIndexed { p, z -> z.copy(position = p) }.toTypedArray())
-    }
-
     Column(modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
-        ScreenHeader("Daily plan", "In order. Counts flow to the next zikr when a target is reached.")
-        LazyColumn(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            itemsIndexed(plan, key = { _, z -> z.id }) { i, z ->
+        ScreenHeader("Daily plan", "In order. Counts flow to the next zikr when a target is reached. Long-press a zikr and drag to reorder.")
+        ReorderColumn(
+            plan, key = { it.id }, onMoved = { l -> app.engine.reorder(l.map { it.id }) },
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+        ) { z, i, _ ->
                 Card(
                     Modifier.fillMaxWidth().padding(vertical = 5.dp),
                     shape = MaterialTheme.shapes.large,
@@ -71,15 +63,10 @@ fun PlanScreen(app: App, modifier: Modifier) {
                             Text(z.name, fontWeight = FontWeight.SemiBold)
                             Text("Daily target ${z.target}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        val tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        Column {
-                            IconButton(onClick = { move(i, -1) }, enabled = i > 0, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.KeyboardArrowUp, "Up", tint = if (i > 0) tint else tint.copy(alpha = 0.25f)) }
-                            IconButton(onClick = { move(i, 1) }, enabled = i < plan.lastIndex, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.KeyboardArrowDown, "Down", tint = if (i < plan.lastIndex) tint else tint.copy(alpha = 0.25f)) }
-                        }
                         IconButton(onClick = { editing = z }) { Icon(Icons.Filled.Edit, "Edit", tint = MaterialTheme.colorScheme.primary) }
+                        DragHandle(Modifier.padding(end = 14.dp))
                     }
                 }
-            }
         }
         ExtendedFloatingActionButton(
             onClick = { editing = Zikr(name = "", target = 1000, position = plan.size) },

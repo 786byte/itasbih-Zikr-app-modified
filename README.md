@@ -32,7 +32,7 @@ The service does not start by itself after a phone restart. Open the app once af
 
 Tabs at the bottom: **Home | Today | Debt | Analysis | Settings**.
 
-- **Home**: big count for the current zikr, `x / target`, progress for every zikr and the connection status.
+- **Home**: a "Caught up" card after a reconnect ("Offline: … credited"), big count for the current zikr, `x / target`, progress for every zikr and the connection status.
   **Ring battery x%** shows once the ring reports it. At 25% or less a card warns: "Low battery: the ring vibration may stop".
   **Tap a zikr card to adjust it by hand**: +1 / −1, **Set count to…**, **Reset to 0**. Each change is saved as a `manual_adjust` event with the old and new value.
   The ring itself can't be reset from the phone, so the app keeps the ring's count as the reference and still credits only the next delta.
@@ -48,7 +48,8 @@ Tabs at the bottom: **Home | Today | Debt | Analysis | Settings**.
 - **Analysis** (range 7 / 30 / 90 days / all): prayer %, jamaat %, mosque %, missed prayers, streaks of days with all five prayers; Quran days, pages and minutes;
   zikr bars per day with average and best day; the debt trend; and a month calendar coloured by how complete each day was.
 - **Settings**: Today reminder, **Backup**, Edit zikr plan, Lab, the ring (scan / forget), vibrations at a target, brightness, advanced, About (version).
-- **Plan**: add, rename, change the target of, reorder and delete zikr. The defaults are the three zikr with target 1000.
+- **Reorder**: on Home and in Plan, long-press a zikr (≡ handle) and drag it up or down; the phone gives a small vibration when it is picked up. The order is saved and is the order of auto-switching. No count is lost; if the active zikr changes, the ring gets its task (`0x39`, no vibration).
+- **Plan**: add, rename, change the target of, reorder (drag) and delete zikr. The defaults are the three zikr with target 1000.
 - **Lab**: raw commands with the ring's hex reply, a custom command box, a live hex log and **Share log**. Zikr counting is paused while Lab is open. When you leave Lab, the ring is set back to the current zikr.
   **Vibration test**: find-ring with 1, 5 or 10 vibrations; the reply is in the log.
   The **"Does the count go back to 0?"** tests each send one command, wait for your next tap, and log the count before and after (`LAB RESULT: … → count WENT BACK TO 0 / count KEPT going`):

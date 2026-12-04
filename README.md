@@ -87,22 +87,25 @@ Bluetooth (scan/connect), foreground service (connected device), notifications, 
 
 ## How counting works
 
-The app never assumes the ring goes back to 0 after a `0x39` write. It keeps `lastRingCount`, the last count the ring itself reported.
+The ring keeps its own running count; writing `0x39` never resets it. The app saves `lastRingCount` (the last ring count already credited) and the time it was saved in Room, after every change, so it survives disconnects, app kills and reboots.
 
-- Each `0x33` credits `count − lastRingCount` to the current zikr. If that fills the zikr, the remainder flows into the next ones, and after the last zikr it is kept as "extra".
-- If `count < lastRingCount`, the ring was reset, so `count` is credited.
-- A `0x39` write does not change `lastRingCount`. The app only remembers what it wrote (`writtenCount`). On the next tap, both are tried: `count − lastRingCount` (the ring ignored the write) and `count − writtenCount` (the ring took it). The smaller one that is not negative wins.
-  So when the app switches zikr, neither the old ring count nor the remainder it wrote is credited again. The log says which case happened: "ring TOOK the 0x39 count" or "ring KEPT its own count".
+- Every ring count (`0x33`) credits ONLY `count − lastRingCount`. It fills the current zikr; the rest flows into the next ones, and after the last zikr it is "extra" (which pays the oldest debt if **Count extra to debt** is on).
+- Connecting, disconnecting and reconnecting never credit anything by themselves: the first count after a connect is compared with the saved value. With no new taps the difference is 0.
+- `count < lastRingCount`: the ring was reset (by hand or a restart). `count` is credited and a warning event is logged: "ring count went down: old to new, maybe a hand reset while offline".
+- `0x3B`/`0x3C` reset frames never move the saved count to 0, unless a `0x3B` comes live (after the connect sync) and matches the last credited count. Old reset records the ring may send at reconnect are logged and ignored. (This was the cause of "offline counts added twice".)
+- Manual edits (+1 / −1 / set / reset) change only the app's count, never `lastRingCount`.
+- **Catch-up**: the first ring count after a (re)connect, or any jump of more than 3, is credited silently. Home shows "Offline: 100 Durood, 200 Alhamdulillah credited", and one notification appears if the app is in the background. The ring then gets the current zikr's task (`0x39`, vibration byte 0).
+- **New day** at local midnight, Asia/Dhaka: back to zikr 1, counts 0, `lastRingCount` kept. A shortfall becomes debt.
+- **First use with a new ring**: its count is unknown, so the first report counts as one tap and becomes the reference.
+- A jump of more than 100,000 is treated as a bad read and ignored.
 
-- **Connected (A)**: when a target is reached, the app sends find-ring (N vibrations). Then it writes `0x39` with `currentCount = remainder` and the next zikr's target. Whether the ring really took that count is decided by the next tap, as described above. After the last zikr it vibrates and stays finished for the day.
-- **Phone away (B)**: the ring keeps counting alone (1000, 1001, …). On reconnect, the app does **not** write `0x39` until it has seen the ring's count, so the offline counts are not wiped.
-  The count arrives with the next tap. Example: from the start of the day, 2300 becomes 1000 + 1000 + 300. The ring is then set to `300 / 1000`.
-- **Ring long-press reset (`0x3B`/`0x3C`)**: the count before the reset is credited and logged. The app then follows the ring from 0 and adds to what was already counted. It does not rewrite the ring.
-- A ring count lower than the last one with no reset event (for example after a reboot) is treated as new counts from 0. A jump of more than 100,000 is treated as a bad read and ignored.
-- **New day** at local midnight, Asia/Dhaka: back to zikr 1 and all counts 0. The ring is set to `0 / target` right away if it is connected, otherwise at the next sync.
-  If the ring was away at midnight, taps made after the last sync are counted for the new day.
-- **First use with a ring**: the ring's existing count is unknown. The first report counts as one tap and becomes the reference.
-- Every credited count is saved in the local log with its time, zikr and ring count. **Share log** in Lab exports it as `count-log.csv` together with the hex log.
+### When the ring vibrates
+
+- Find-ring (`0x04`) is sent ONLY when a **live tap** (delta 1 to 3, after the first count since the connect) makes the current zikr reach its target. At most once per day, zikr and round (a manual edit below the target starts a new round). The flag is saved, so a repeated notification, a reconnect or an app restart cannot repeat it.
+- Never on reconnect, catch-up, manual edits, debt changes (pay mode included), day change, leaving Lab, or app start.
+- `0x39` is always written with vibration byte 0, so the ring does not vibrate by itself every N counts.
+- Every `0x04` is logged with its reason, for example `VIBRATE: live tap reached 1000/1000 for Durood`. Settings and Lab test buttons log `VIBRATE: Settings test button` / `VIBRATE: Lab button …`.
+  If the ring vibrates and there is no `VIBRATE:` line at that time, the ring did it by itself (for example its own prayer alarms set by the original app).
 
 ## Protocol notes (what is confirmed and what still needs Lab)
 
@@ -113,7 +116,7 @@ The app never assumes the ring goes back to 0 after a `0x39` write. It keeps `la
 | Reading the count right after connect | **Not found yet.** The app waits for the next tap. Lab can show whether any reply to 0x25/0x35/0x37/0x2F holds the count. |
 | Connect commands | Sent: 0x25, 0x45, 0x01 (time, epoch seconds), 0x03, 0x31, 0x35, 0x37, 0x2F, 0x3D. Not sent: 0x39 (it would overwrite the count) and 0x1A (bind token). Turn on 0x1A in Lab only if the ring ignores writes. |
 | `0x3B` count-before layout | GUESS: same layout as 0x33, else a bare u32. Check in the hex log. |
-| Vib byte of 0x39 | GUESS. The app sends 0 by default (Settings → Advanced). Lab test 3 shows what 10 does. |
+| Vib byte of 0x39 | GUESS that non-zero makes the ring vibrate every N counts. The app always sends 0. |
 | Brightness level 0 | GUESS. Use "Try minimum" and watch the LED. |
 | Battery | From the `0x06` frame: first payload byte = percent (GUESS, e.g. `55 00` = 85%). Also the standard 0x180F service if the ring has it. |
 | Service 0xFEF5 (firmware update) | Never touched. |
@@ -127,6 +130,7 @@ app/src/main/java/com/zikr/ring/
   ble/Protocol.kt         frames, commands, parsing, multi-part reassembly
   ble/RingConnection.kt   scan, GATT connect/auto-reconnect, serialized writes, notifications
   logic/ZikrLogic.kt      pure distribution logic (unit-tested)
+  logic/RingCore.kt       counting and vibration rules as a state machine (tested with a fake ring)
   logic/ZikrEngine.kt     applies ring events to the plan, writes the ring, midnight rollover
   logic/DebtLogic.kt      pure debt rules (unit-tested); DebtRepo.kt saves and logs them
   logic/Stats.kt          numbers for Analysis (unit-tested); Checklist.kt for to-dos and duas

@@ -1,6 +1,9 @@
 package com.zikr.ring
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
+import com.zikr.ring.service.Notices
 import com.zikr.ring.ble.RingConnection
 import androidx.room.InvalidationTracker
 import com.zikr.ring.data.AppDb
@@ -21,10 +24,27 @@ class App : Application() {
     val log by lazy { RingLog(this) }
     val conn by lazy { RingConnection(this, log, scope) }
     val debts by lazy { DebtRepo(db, prefs, log) }
-    val engine by lazy { ZikrEngine(db, prefs, conn, log, scope, debts).also { it.onNewDay = { Backup.now(this) } } }
+    val engine by lazy {
+        ZikrEngine(db, prefs, conn, log, scope, debts).also {
+            it.onNewDay = { Backup.now(this) }
+            it.onCatchUp = { text -> if (visible == 0) Notices.catchUp(this, text) }
+        }
+    }
+
+    /** Started activities; 0 = the app is in the background. */
+    @Volatile private var visible = 0
 
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(a: Activity) { visible++ }
+            override fun onActivityStopped(a: Activity) { visible = maxOf(0, visible - 1) }
+            override fun onActivityCreated(a: Activity, b: Bundle?) {}
+            override fun onActivityResumed(a: Activity) {}
+            override fun onActivityPaused(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        })
         // Any change in the database -> backup (WorkManager, at most once per minute).
         db.invalidationTracker.addObserver(object : InvalidationTracker.Observer(
             arrayOf("zikr", "day_state", "count_log", "prayer_day", "todo_item", "todo_check", "dua", "dua_check", "zikr_day", "debt")

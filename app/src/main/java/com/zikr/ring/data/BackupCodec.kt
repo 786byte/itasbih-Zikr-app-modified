@@ -37,7 +37,8 @@ object BackupCodec {
         put("zikr", arr(d.zikr) { JSONObject().put("id", it.id).put("name", it.name).put("target", it.target).put("position", it.position) })
         d.dayState?.let {
             put("dayState", JSONObject().put("date", it.date).put("counts", it.counts).put("extra", it.extra).put("lastRingCount", it.lastRingCount)
-                .put("needRingWrite", it.needRingWrite).put("ringZikrId", it.ringZikrId).put("ringTarget", it.ringTarget).put("writtenCount", it.writtenCount))
+                .put("needRingWrite", it.needRingWrite).put("ringZikrId", it.ringZikrId).put("ringTarget", it.ringTarget).put("writtenCount", it.writtenCount)
+                .put("lastRingTime", it.lastRingTime).put("vibrated", it.vibrated))
         }
         put("zikrDays", arr(d.zikrDays) { JSONObject().put("day", it.day).put("zikrId", it.zikrId).put("name", it.name).put("done", it.done).put("target", it.target) })
         put("debts", arr(d.debts) {
@@ -72,7 +73,8 @@ object BackupCodec {
             zikr = o.list("zikr") { Zikr(it.getLong("id"), it.getString("name"), it.getInt("target"), it.getInt("position")) },
             dayState = o.optJSONObject("dayState")?.let {
                 DayStateRow(0, it.getString("date"), it.getString("counts"), it.getInt("extra"), it.getInt("lastRingCount"),
-                    it.getBoolean("needRingWrite"), it.getLong("ringZikrId"), it.getInt("ringTarget"), it.optInt("writtenCount", -1))
+                    it.getBoolean("needRingWrite"), it.getLong("ringZikrId"), it.getInt("ringTarget"), it.optInt("writtenCount", -1),
+                    it.optLong("lastRingTime", 0), it.optString("vibrated", ""))
             },
             zikrDays = o.list("zikrDays") { ZikrDay(it.getString("day"), it.getLong("zikrId"), it.getString("name"), it.getInt("done"), it.getInt("target")) },
             debts = o.list("debts") {

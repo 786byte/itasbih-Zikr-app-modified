@@ -41,37 +41,27 @@ class ZikrLogicTest {
         assertEquals(RingTask(2, 0, 1000), ZikrLogic.ringTask(plan, out.state))
         val written = ZikrLogic.afterRingWrite(out.state, ZikrLogic.ringTask(plan, out.state)!!)
         assertEquals(1000, written.lastRingCount) // a 0x39 write never moves lastRingCount
-        assertEquals(0, written.writtenCount)
         assertFalse(written.needRingWrite)
-        // ring took the write: next tap shows 1
-        val next = ZikrLogic.onRingCount(plan, written, 1)
+        // the ring keeps its own count: next tap 1001 is the first of zikr 2
+        val next = ZikrLogic.onRingCount(plan, written, 1001)
         assertEquals(listOf(1000, 1, 0), counts(next.state))
-        assertEquals(true, next.writeTaken)
-        assertEquals(-1, next.state.writtenCount)
     }
 
-    @Test fun ringIgnoresWriteAndKeepsCounting() {
+    @Test fun ringKeepsCountingAfterWrite() {
         val out = ZikrLogic.onRingCount(plan, fresh, 1000)
         val written = ZikrLogic.afterRingWrite(out.state, ZikrLogic.ringTask(plan, out.state)!!)
         var n = ZikrLogic.onRingCount(plan, written, 1001)
-        assertEquals(false, n.writeTaken)
         for (c in 1002..1005) n = ZikrLogic.onRingCount(plan, n.state, c)
         // switching zikr did not credit the old 1000 again
         assertEquals(listOf(1000, 5, 0), counts(n.state))
     }
 
-    @Test fun remainderWrittenIsNotCreditedTwice() {
+    @Test fun writtenRemainderNeverChangesTheBase() {
         val out = ZikrLogic.onRingCount(plan, fresh, 2300)
         val written = ZikrLogic.afterRingWrite(out.state, ZikrLogic.ringTask(plan, out.state)!!)
-        assertEquals(300, written.writtenCount)
-        // ring took 300 -> next tap 301
-        val took = ZikrLogic.onRingCount(plan, written, 301)
-        assertEquals(listOf(1000, 1000, 301), counts(took.state))
-        assertEquals(true, took.writeTaken)
-        // ring kept its own count -> next tap 2301
-        val kept = ZikrLogic.onRingCount(plan, written, 2301)
-        assertEquals(listOf(1000, 1000, 301), counts(kept.state))
-        assertEquals(false, kept.writeTaken)
+        assertEquals(2300, written.lastRingCount)
+        val next = ZikrLogic.onRingCount(plan, written, 2301)
+        assertEquals(listOf(1000, 1000, 301), counts(next.state))
     }
 
     @Test fun ruleCountMinusLastElseResetCreditsCount() {
@@ -83,11 +73,12 @@ class ZikrLogicTest {
         assertEquals(2, s.lastRingCount)
     }
 
-    @Test fun writtenCountSurvivesRollover() {
-        val s = ZikrLogic.afterRingWrite(fresh.copy(lastRingCount = 700), RingTask(2, 0, 1000))
+    @Test fun rolloverKeepsSavedRingCount() {
+        val s = fresh.copy(lastRingCount = 700, lastRingTime = 123, vibrated = setOf(1L))
         val r = ZikrLogic.rollover(s, "2026-11-30")
-        assertEquals(0, r.writtenCount)
         assertEquals(700, r.lastRingCount)
+        assertEquals(123, r.lastRingTime)
+        assertTrue(r.vibrated.isEmpty())
     }
 
     @Test fun liveTapsOneByOne() {
@@ -106,13 +97,20 @@ class ZikrLogicTest {
         assertTrue(ZikrLogic.isFinished(plan, out.state))
     }
 
-    @Test fun ringResetByHandKeepsCountedNumber() {
+    @Test fun liveHandResetFrameMovesBaseToZero() {
         val s = fresh.copy(counts = mapOf(1L to 400), lastRingCount = 400)
-        val reset = ZikrLogic.onHandReset(plan, s, 437)
-        assertEquals(listOf(437, 0, 0), counts(reset.state))
+        val reset = ZikrLogic.onHandReset(plan, s, 401, live = true)!!
+        assertEquals(listOf(401, 0, 0), counts(reset.state))
         assertEquals(0, reset.state.lastRingCount)
         val next = ZikrLogic.onRingCount(plan, reset.state, 3)
-        assertEquals(listOf(440, 0, 0), counts(next.state))
+        assertEquals(listOf(404, 0, 0), counts(next.state))
+    }
+
+    @Test fun oldOrOddHandResetFrameChangesNothing() {
+        val s = fresh.copy(counts = mapOf(1L to 400), lastRingCount = 400)
+        assertEquals(null, ZikrLogic.onHandReset(plan, s, 400, live = false)) // during connect sync
+        assertEquals(null, ZikrLogic.onHandReset(plan, s, 150, live = true)) // not the last count
+        assertEquals(null, ZikrLogic.onHandReset(plan, s, null, live = true))
     }
 
     @Test fun lowerCountWithoutResetEventIsNewCounts() {

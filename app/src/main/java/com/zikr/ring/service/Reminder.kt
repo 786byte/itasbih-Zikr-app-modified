@@ -70,6 +70,30 @@ object Reminder {
     }
 }
 
+/** One local notification after a catch-up while the app is in the background. */
+object Notices {
+    private const val CHANNEL = "catchup"
+    private const val NOTIF_ID = 3
+
+    fun catchUp(ctx: Context, text: String) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Offline counts", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(
+            ctx, 2, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_ring)
+            .setContentTitle("Ring counts caught up")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .build()
+        runCatching { nm.notify(NOTIF_ID, n) }
+    }
+}
+
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val app = ctx.applicationContext as App

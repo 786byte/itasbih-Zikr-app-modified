@@ -57,7 +57,6 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
     val found = remember { mutableStateListOf<FoundDevice>() }
     var scanJob by remember { mutableStateOf<Job?>(null) }
     var vib by remember { mutableStateOf(app.prefs.vibrations.toFloat()) }
-    var taskVib by remember { mutableStateOf(app.prefs.taskVib.toFloat()) }
     var bright by remember { mutableStateOf(app.prefs.brightness.coerceAtLeast(20).toFloat()) }
     var brightResult by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
@@ -144,7 +143,8 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
         SectionCard("At target", "The ring vibrates with find-ring when a zikr is complete.") {
             Text("Vibrations: ${vib.roundToInt()}", style = MaterialTheme.typography.titleMedium)
             Slider(vib, { vib = it }, valueRange = 1f..100f, onValueChangeFinished = { app.prefs.vibrations = vib.roundToInt() })
-            FilledTonalButton(onClick = { scope.launch { app.conn.send(Cmd.FIND_RING, Protocol.findRingPayload(vib.roundToInt())) } }) { Text("Test vibration") }
+            FilledTonalButton(onClick = { app.engine.vibrateTest(vib.roundToInt(), "Settings test button") }) { Text("Test vibration") }
+            Text("Only a live tap that reaches a target vibrates. Counts caught up after a reconnect never vibrate.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         SectionCard("Screen brightness", "The original app used 20–100. Below 20 is untested.") {
@@ -166,9 +166,7 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
         }
 
         SectionCard("Advanced") {
-            Text("Task vib byte (0x39): ${taskVib.roundToInt()}", style = MaterialTheme.typography.titleMedium)
-            Text("GUESS: the ring vibrates every N counts. 0 = hopefully off. Lab can show what it does.", style = MaterialTheme.typography.bodySmall)
-            Slider(taskVib, { taskVib = it }, valueRange = 0f..255f, onValueChangeFinished = { app.prefs.taskVib = taskVib.roundToInt() })
+            Text("The 0x39 task is always written with vibration byte 0, so the ring never vibrates by itself every N counts.", style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { confirmReset = true }) { Text("Reset today") }
                 OutlinedButton(onClick = { RingService.stop(ctx) }) { Text("Stop service") }

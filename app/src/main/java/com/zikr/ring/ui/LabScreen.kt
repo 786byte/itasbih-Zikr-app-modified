@@ -78,6 +78,7 @@ fun LabScreen(app: App, modifier: Modifier) {
     }
 
     fun send(label: String, cmd: Int, payload: ByteArray = ByteArray(0)) {
+        if (cmd == Cmd.FIND_RING) app.log.add("VIBRATE: Lab button \"$label\"")
         scope.launch { status = sendAndWait(app, label, cmd, payload) }
     }
 
@@ -94,7 +95,7 @@ fun LabScreen(app: App, modifier: Modifier) {
         }
     }
 
-    fun task(id: Int) = Triple("0x39 taskId $id (0/20)", Cmd.TASK) { Protocol.taskPayload(0, 20, app.prefs.taskVib, taskId = id) }
+    fun task(id: Int) = Triple("0x39 taskId $id (0/20)", Cmd.TASK) { Protocol.taskPayload(0, 20, 0, taskId = id) }
     val now = { System.currentTimeMillis() / 1000 }
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
@@ -117,7 +118,7 @@ fun LabScreen(app: App, modifier: Modifier) {
             }
             Text("2. 0x38 with taskId 0 (current 0, target 20)", style = MaterialTheme.typography.bodyMedium)
             FilledTonalButton(enabled = running == null, onClick = {
-                probes(Triple("0x38 taskId 0 (0/20)", Cmd.C38) { Protocol.taskPayload(0, 20, app.prefs.taskVib, taskId = 0) })
+                probes(Triple("0x38 taskId 0 (0/20)", Cmd.C38) { Protocol.taskPayload(0, 20, 0, taskId = 0) })
             }) { Text("Send 0x38") }
             Text("3. 0x3C: time + 00 00 00 00 00 00 07 00 00 00 00 00", style = MaterialTheme.typography.bodyMedium)
             FilledTonalButton(enabled = running == null, onClick = {
@@ -144,8 +145,8 @@ fun LabScreen(app: App, modifier: Modifier) {
                 listOf(1, 10, 30, 100).forEach { n -> FilledTonalButton(onClick = { send("Find ring $n", Cmd.FIND_RING, Protocol.findRingPayload(n)) }) { Text("$n") } }
             }
         }
-        SectionCard("Ring vibrates by itself?", "Sends 0x39 target 20, vib byte 10. Tap 25 times, then answer.") {
-            Button(onClick = { send("Task 0/20 vib 10", Cmd.TASK, Protocol.taskPayload(0, 20, 10)) }) { Text("Start test") }
+        SectionCard("Ring vibrates by itself?", "Sends 0x39 target 20 with vib byte 0 (the app always uses 0). Tap 25 times, then answer.") {
+            Button(onClick = { send("Task 0/20 vib 0", Cmd.TASK, Protocol.taskPayload(0, 20, 0)) }) { Text("Start test") }
             listOf("vibrated by itself at 10", "vibrated by itself at 20", "vibrated every 10 (10, 20, …)", "count went past 20 (21, 22…)").forEach { q ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Ring $q?", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)

@@ -62,6 +62,11 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
                 Pill("Ring battery $b%", dot = if (low) Palette.Bad else Palette.Ok)
                 if (low) SectionCard("Low battery", "Low battery: the ring vibration may stop. Charge the ring.") {}
             }
+            home.notice?.let { n ->
+                SectionCard("Caught up", "$n. No vibration for zikr finished while the phone was away.") {
+                    TextButton(onClick = { app.engine.dismissNotice() }) { Text("OK") }
+                }
+            }
             plan.firstOrNull { it.id == payMode }?.let { z ->
                 SectionCard("Paying debt", "Ring counts now pay the debt of ${z.name}. Turn it off in the Debt tab.") {}
             }

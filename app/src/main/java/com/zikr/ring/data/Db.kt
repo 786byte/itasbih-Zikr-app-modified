@@ -36,7 +36,12 @@ data class DayStateRow(
     val needRingWrite: Boolean,
     val ringZikrId: Long,
     val ringTarget: Int,
+    /** v0.2 field, no longer used (the ring never takes a 0x39 count). Kept so old backups and the schema stay valid. */
     @ColumnInfo(defaultValue = "-1") val writtenCount: Int = -1,
+    /** When lastRingCount was saved (epoch ms). */
+    @ColumnInfo(defaultValue = "0") val lastRingTime: Long = 0,
+    /** Zikr ids that already got today's target vibration, comma separated. */
+    @ColumnInfo(defaultValue = "") val vibrated: String = "",
 )
 
 /**
@@ -69,6 +74,7 @@ interface ZikrDao {
     @Insert suspend fun insert(z: Zikr): Long
     @Update suspend fun update(vararg z: Zikr)
     @Query("DELETE FROM zikr WHERE id = :id") suspend fun delete(id: Long)
+    @Query("UPDATE zikr SET position = :position WHERE id = :id") suspend fun setPosition(id: Long, position: Int)
 
     @Query("SELECT * FROM day_state WHERE id = 0") suspend fun dayState(): DayStateRow?
     @Upsert suspend fun saveDayState(s: DayStateRow)
@@ -119,7 +125,7 @@ interface BackupDao {
         Zikr::class, DayStateRow::class, CountLog::class,
         PrayerDay::class, TodoItem::class, TodoCheck::class, Dua::class, DuaCheck::class, ZikrDay::class, DebtRow::class,
     ],
-    version = 3, exportSchema = false,
+    version = 4, exportSchema = false,
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): ZikrDao
@@ -128,12 +134,20 @@ abstract class AppDb : RoomDatabase() {
 
     companion object {
         fun create(ctx: Context): AppDb =
-            Room.databaseBuilder(ctx, AppDb::class.java, "zikr.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+            Room.databaseBuilder(ctx, AppDb::class.java, "zikr.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
 
         /** v0.2: remember the count we wrote with 0x39 until a tap confirms it. Keeps plan and history. */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE day_state ADD COLUMN writtenCount INTEGER NOT NULL DEFAULT -1")
+            }
+        }
+
+        /** v0.4: when the last ring count was saved, and which zikr already vibrated today. */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE day_state ADD COLUMN lastRingTime INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE day_state ADD COLUMN vibrated TEXT NOT NULL DEFAULT ''")
             }
         }
 

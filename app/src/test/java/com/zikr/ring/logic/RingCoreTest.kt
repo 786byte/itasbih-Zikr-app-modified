@@ -19,6 +19,10 @@ class FakeRing(
     var zeroFrameOnConnect: Boolean = false,
     var garbageOnConnect: Boolean = false,
     var takesTaskCount: Boolean = false,
+    /** What the ring puts in the 0x33 time field: "epoch" (real time), "none" (0) or "counter" (not a date). */
+    var ringTime: String = "epoch",
+    /** Gap between replayed history records (a long replay can outlast the connect window). */
+    var replayGapMs: Long = 10,
 ) {
     var nowMs = 1_796_342_400_000L // 2026-12-04, the phone's clock
     var ringCount = 0
@@ -33,7 +37,8 @@ class FakeRing(
     val tasks get() = effects.filterIsInstance<Effect.Task>()
     val total get() = core.day.counts.values.sum() + core.day.extra
     fun count(id: Long) = core.day.countOf(id)
-    private val ts get() = nowMs / 1000
+    private var tick = 0L
+    private val ts: Long get() = when (ringTime) { "none" -> 0L; "counter" -> 1000L + tick; else -> nowMs / 1000 }
 
     /** The phone gets the core's effects; a 0x39 may be adopted by the ring. */
     fun take(fx: List<Effect>) {
@@ -41,13 +46,20 @@ class FakeRing(
         if (takesTaskCount && connected) fx.filterIsInstance<Effect.Task>().lastOrNull()?.let { ringCount = it.task.current }
     }
 
-    fun send(count: Int, at: Long = ts) = take(core.ringCount(count, ts = at))
+    /** Like the engine: settle the connect window when it is due, then hand over the reading. */
+    fun send(count: Int, at: Long = ts) {
+        if (core.settleDue()) take(core.settle())
+        take(core.ringCount(count, ts = at))
+    }
+
+    /** The ring goes quiet: the engine settles the connect window. */
+    fun quiet() { nowMs += 2000; if (core.settleDue()) take(core.settle()) }
 
     fun tap(n: Int = 1) = repeat(n) {
-        nowMs += 1000
+        nowMs += 1000; tick++
         ringCount++
         history += ts to ringCount
-        if (connected) send(ringCount)
+        if (connected) { send(ringCount); if (core.inWindow) quiet() }
     }
 
     /** Time passes with no taps (the phone is away). */
@@ -58,10 +70,11 @@ class FakeRing(
         nowMs += 2000
         take(core.connected())
         if (oldResetFrames) { take(core.handResetBefore(0)); take(core.handResetAfter()) } // stale records
-        if (replayHistory) history.toList().forEach { (t, c) -> send(c, t) } // every tap of today, old timestamps
-        if (zeroFrameOnConnect) send(0)
-        if (garbageOnConnect) send(Int.MAX_VALUE)
-        if (replayOnConnect) send(ringCount) // the ring's current count right after connect
+        if (replayHistory) history.toList().forEach { (t, c) -> nowMs += replayGapMs; send(c, t) } // every tap of today
+        if (zeroFrameOnConnect) { nowMs += 10; send(0) }
+        if (garbageOnConnect) { nowMs += 10; send(Int.MAX_VALUE) }
+        if (replayOnConnect) { nowMs += 10; send(ringCount) } // the ring's current count right after connect
+        quiet()
     }
 
     fun disconnect() { connected = false; core.disconnected() }
@@ -245,8 +258,32 @@ class RingCoreTest {
         assertEquals(384, r.total)
     }
 
+    @Test fun bug384WhenTheRingReplaysHistoryWithoutUsableTime() {
+        // v0.5 gave 684 here: a replay 1, 2, 3, … looked like a reset followed by taps
+        for (time in listOf("none", "counter")) for (gap in listOf(10L, 50L)) {
+            val r = offline84ThenReconnect(synced300(FakeRing(astaghfirullah, replayHistory = true, ringTime = time, replayGapMs = gap)))
+            assertEquals("time=$time gap=$gap", 384, r.total)
+            assertEquals("time=$time gap=$gap", 384, r.core.day.lastRingCount)
+            assertTrue(r.vibrations.isEmpty())
+            r.tap(); assertEquals(385, r.total)
+        }
+    }
+
+    @Test fun bug384WhenTwoLowReadingsComeFirst() {
+        val r = synced300(FakeRing(astaghfirullah, replayOnConnect = false, ringTime = "none"))
+        r.disconnect(); r.tap(84); r.connected = true
+        r.take(r.core.connected())
+        r.nowMs += 10; r.send(5); r.nowMs += 10; r.send(6); r.nowMs += 10; r.send(384); r.quiet()
+        assertEquals(384, r.total)
+    }
+
     @Test fun repeatedReconnectsWithNoTapsKeep300() {
-        for (f in listOf(FakeRing(astaghfirullah), FakeRing(astaghfirullah, replayHistory = true, zeroFrameOnConnect = true, garbageOnConnect = true, takesTaskCount = true))) {
+        for (f in listOf(
+            FakeRing(astaghfirullah),
+            FakeRing(astaghfirullah, replayHistory = true, zeroFrameOnConnect = true, garbageOnConnect = true, takesTaskCount = true),
+            FakeRing(astaghfirullah, replayHistory = true, ringTime = "none"),
+            FakeRing(astaghfirullah, replayHistory = true, ringTime = "counter", replayGapMs = 50),
+        )) {
             val r = synced300(f)
             repeat(10) { r.disconnect(); r.wait(1); r.connect() }
             r.restartApp()
@@ -316,5 +353,47 @@ class RingCoreTest {
         val fx = r.core.ringCount(r.ringCount + 1, PayMode(1, "Durood", owed = 1))
         assertTrue(fx.none { it is Effect.Vibrate })
         assertTrue(fx.contains(Effect.PayModeOff))
+    }
+
+    // ---- Play: recite another zikr now ----
+
+    @Test fun playSwitchesFromDuroodToAnotherZikrHalfWay() {
+        val r = FakeRing(plan)
+        r.connect(); r.tap(50) // Durood 50 / 100
+        r.take(r.core.play(2)) // Play Alhamdulillah
+        assertEquals(2L, r.tasks.last().task.zikrId) // the ring gets Alhamdulillah's task
+        assertEquals(50, r.core.day.lastRingCount) // play never touches the saved ring count
+        r.tap(10)
+        assertEquals(50, r.count(1)) // Durood keeps its 50
+        assertEquals(10, r.count(2))
+        assertTrue(r.vibrations.isEmpty())
+        r.tap(190) // Alhamdulillah reaches 200 live: one vibration, then back to plan order (Durood)
+        assertEquals(1, r.vibrations.size)
+        assertEquals(1L, r.tasks.last().task.zikrId)
+        r.tap()
+        assertEquals(51, r.count(1))
+        assertEquals(251, r.total)
+    }
+
+    @Test fun playSurvivesRestartAndOfflineCountsGoToThePlayedZikr() {
+        val r = FakeRing(plan)
+        r.connect(); r.tap(50)
+        r.take(r.core.play(3)) // Allahu 0 / 200
+        r.disconnect(); r.restartApp(); r.tap(250); r.connect() // 250 offline
+        assertEquals(200, r.count(3)) // the played zikr first
+        assertEquals(100, r.count(1)) // then plan order: Durood 50 -> 100
+        assertEquals(0, r.count(2)) // 200 + 50 = all 250 used
+        assertEquals(300, r.total)
+        assertTrue(r.vibrations.isEmpty())
+    }
+
+    @Test fun playIsClearedByTheNewDayAndIgnoredForFinishedZikr() {
+        val r = FakeRing(plan)
+        r.connect(); r.tap(100) // Durood done
+        assertEquals(emptyList<Effect>(), r.core.play(1))
+        r.take(r.core.play(3))
+        assertEquals(3L, r.core.day.playing)
+        r.take(r.core.newDay("2026-12-05"))
+        assertEquals(-1L, r.core.day.playing)
     }
 }

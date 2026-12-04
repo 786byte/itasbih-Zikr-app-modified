@@ -127,7 +127,7 @@ private fun Root(app: App, startTab: androidx.compose.runtime.MutableState<Tab?>
             return@Scaffold
         }
         when (tab) {
-            Tab.Home -> HomeScreen(app, m, requestBt = if (granted) null else ({ launcher.launch(neededPermissions()) }), openPlan = { sub = Sub.Plan })
+            Tab.Home -> HomeScreen(app, m, requestBt = if (granted) null else ({ launcher.launch(neededPermissions()) }), openPlan = { sub = Sub.Plan }, openLab = { sub = Sub.Lab })
             Tab.Today -> TodayScreen(app, m, openDuas = { sub = Sub.Duas })
             Tab.Debt -> DebtScreen(app, m)
             Tab.Analysis -> AnalysisScreen(app, m)

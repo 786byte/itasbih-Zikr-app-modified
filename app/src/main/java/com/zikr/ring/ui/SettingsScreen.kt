@@ -64,6 +64,13 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
         ScreenHeader("Settings") { StatusPill(conn, null) }
 
+        SectionCard("Zikr and ring tools", "Lab shows every ring message (hex) and the counting log. Share log sends it.") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = openPlan) { Text("Edit zikr plan") }
+                FilledTonalButton(onClick = openLab) { Text("Lab (raw commands)") }
+            }
+        }
+
         SectionCard("Today reminder", "A notification in the evening if today's checklist is not complete.") {
             var on by remember { mutableStateOf(app.prefs.reminderOn) }
             var minutes by remember { mutableStateOf(app.prefs.reminderMinutes) }
@@ -91,12 +98,6 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
 
         BackupCard(app)
 
-        SectionCard("Zikr and ring tools") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = openPlan) { Text("Edit zikr plan") }
-                FilledTonalButton(onClick = openLab) { Text("Lab (raw commands)") }
-            }
-        }
 
         SectionCard("Ring", "Unpair the ring from the original app first, so it is free to connect here.") {
             Text(deviceName ?: "No ring chosen", style = MaterialTheme.typography.titleMedium)

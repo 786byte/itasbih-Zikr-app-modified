@@ -39,7 +39,7 @@ object BackupCodec {
             put("dayState", JSONObject().put("date", it.date).put("counts", it.counts).put("extra", it.extra).put("lastRingCount", it.lastRingCount)
                 .put("needRingWrite", it.needRingWrite).put("ringZikrId", it.ringZikrId).put("ringTarget", it.ringTarget).put("writtenCount", it.writtenCount)
                 .put("lastRingTime", it.lastRingTime).put("vibrated", it.vibrated)
-                .put("lastRingZikr", it.lastRingZikr).put("lastRingTs", it.lastRingTs).put("pendingLow", it.pendingLow))
+                .put("lastRingZikr", it.lastRingZikr).put("lastRingTs", it.lastRingTs).put("pendingLow", it.pendingLow).put("playing", it.playing))
         }
         put("zikrDays", arr(d.zikrDays) { JSONObject().put("day", it.day).put("zikrId", it.zikrId).put("name", it.name).put("done", it.done).put("target", it.target) })
         put("debts", arr(d.debts) {
@@ -76,7 +76,7 @@ object BackupCodec {
                 DayStateRow(0, it.getString("date"), it.getString("counts"), it.getInt("extra"), it.getInt("lastRingCount"),
                     it.getBoolean("needRingWrite"), it.getLong("ringZikrId"), it.getInt("ringTarget"), it.optInt("writtenCount", -1),
                     it.optLong("lastRingTime", 0), it.optString("vibrated", ""),
-                    it.optLong("lastRingZikr", -1), it.optLong("lastRingTs", 0), it.optInt("pendingLow", -1))
+                    it.optLong("lastRingZikr", -1), it.optLong("lastRingTs", 0), it.optInt("pendingLow", -1), it.optLong("playing", -1))
             },
             zikrDays = o.list("zikrDays") { ZikrDay(it.getString("day"), it.getLong("zikrId"), it.getString("name"), it.getInt("done"), it.getInt("target")) },
             debts = o.list("debts") {

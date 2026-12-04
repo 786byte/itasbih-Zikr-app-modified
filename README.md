@@ -48,9 +48,10 @@ Tabs at the bottom: **Home | Today | Debt | Analysis | Settings**.
 - **Analysis** (range 7 / 30 / 90 days / all): prayer %, jamaat %, mosque %, missed prayers, streaks of days with all five prayers; Quran days, pages and minutes;
   zikr bars per day with average and best day; the debt trend; and a month calendar coloured by how complete each day was.
 - **Settings**: Today reminder, **Backup**, Edit zikr plan, Lab, the ring (scan / forget), vibrations at a target, brightness, advanced, About (version).
+- **Play (▶)**: on Home, tap ▶ on any unfinished zikr to recite it now, for example switch from Durood to Astaghfirullah half way. Durood keeps its count. Ring counts go to the chosen zikr until its target (it vibrates there as usual), then plan order continues with the first unfinished zikr. The ring gets the new task (`0x39`, no vibration). The choice is saved and ends at midnight.
 - **Reorder**: on Home and in Plan, long-press a zikr (≡ handle) and drag it up or down; the phone gives a small vibration when it is picked up. The order is saved and is the order of auto-switching. No count is lost; if the active zikr changes, the ring gets its task (`0x39`, no vibration).
 - **Plan**: add, rename, change the target of, reorder (drag) and delete zikr. The defaults are the three zikr with target 1000.
-- **Lab**: raw commands with the ring's hex reply, a custom command box, a live hex log and **Share log**. Zikr counting is paused while Lab is open. When you leave Lab, the ring is set back to the current zikr.
+- **Lab** (Home → **Lab / log**, or Settings → Zikr and ring tools → Lab): raw commands with the ring's hex reply, a custom command box, a live hex log and **Share log**. Counting goes on while Lab is open; the tests pause it while they run, or use the **Counting** switch.
   **Vibration test**: find-ring with 1, 5 or 10 vibrations; the reply is in the log.
   The **"Does the count go back to 0?"** tests each send one command, wait for your next tap, and log the count before and after (`LAB RESULT: … → count WENT BACK TO 0 / count KEPT going`):
   1. `0x39` with taskId 1, then 2, then 3 (current 0, target 20). Use **Run 1 → 2 → 3** or one id at a time.
@@ -94,7 +95,8 @@ The ring keeps its own running count; writing `0x39` never resets it. The app sa
 
 - Every ring count (`0x33`) credits ONLY `ringNow − lastRingCount`. It fills the current zikr; the rest flows into the next ones, and after the last zikr it is "extra" (which pays the oldest debt if **Count extra to debt** is on).
 - `lastRingCount` is stored in Room with the zikr, the phone time and the ring's own timestamp. It is never taken from the app's zikr count, never set to 0 by a connect, a 0x39 write, a zikr switch, a manual edit or a day change.
-- Connecting never credits anything by itself. The 0x33 the ring sends right after connect is the connect-time reading: `reading − lastRingCount` is credited silently. With no new taps it is 0.
+- Connecting never credits anything by itself. **Connect window**: after a (re)connect, the ring's readings are held until it is quiet for 1.5 s (at most 10 s); then only the HIGHEST reading is used and `highest − lastRingCount` is credited silently. With no new taps it is 0. A replay of old records (1, 2, 3 … 300) can therefore never be counted again.
+- Readings closer than 80 ms apart are a burst (a replay), never live taps and never a reset.
 - Only a trusted reading moves `lastRingCount`:
   - **Lower than saved**, with an old ring timestamp (older than the last reading, or more than 2 minutes old): an old record (history the ring replays at connect). Ignored.
   - **Lower than saved**, fresh: kept as "pending" only. If the next reading continues from it (1 to 3 more), it was a reset: that reading is credited (all taps since the reset) and a warning event is logged ("ring count went down: old to new, maybe a hand reset while offline"). If the next reading is at or above the saved count, the low value was a stray frame and is dropped.

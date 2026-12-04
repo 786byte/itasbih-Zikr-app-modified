@@ -63,6 +63,8 @@ fun LabScreen(app: App, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val lines by app.log.lines.collectAsStateWithLifecycle()
     val labCount by app.engine.labCount.collectAsStateWithLifecycle()
+    val labOn by app.engine.labMode.collectAsStateWithLifecycle()
+    val home by app.engine.home.collectAsStateWithLifecycle()
     val conn by app.conn.state.collectAsStateWithLifecycle()
     var status by remember { mutableStateOf("") }
     val results = remember { mutableStateListOf<String>() }
@@ -72,10 +74,9 @@ fun LabScreen(app: App, modifier: Modifier) {
     var cmdHex by remember { mutableStateOf("25") }
     var payloadHex by remember { mutableStateOf("") }
 
-    DisposableEffect(Unit) {
-        app.engine.setLabMode(true)
-        onDispose { app.engine.setLabMode(false) }
-    }
+    // Counting goes on while Lab is open; it pauses only during a test or when switched off here.
+    var pause by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { app.engine.setLabMode(false) } }
 
     fun send(label: String, cmd: Int, payload: ByteArray = ByteArray(0)) {
         if (cmd == Cmd.FIND_RING) app.log.add("VIBRATE: Lab button \"$label\"")
@@ -86,12 +87,17 @@ fun LabScreen(app: App, modifier: Modifier) {
     fun probes(vararg steps: Triple<String, Int, () -> ByteArray>) {
         running?.cancel()
         running = scope.launch {
-            for ((label, cmd, payload) in steps) {
-                val r = probe(app, label, cmd, payload()) { status = it }
-                results.add(0, r)
-                status = r
+            app.engine.setLabMode(true)
+            try {
+                for ((label, cmd, payload) in steps) {
+                    val r = probe(app, label, cmd, payload()) { status = it }
+                    results.add(0, r)
+                    status = r
+                }
+            } finally {
+                if (!pause) app.engine.setLabMode(false)
+                running = null
             }
-            running = null
         }
     }
 
@@ -99,11 +105,20 @@ fun LabScreen(app: App, modifier: Modifier) {
     val now = { System.currentTimeMillis() / 1000 }
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
-        ScreenHeader("Lab", "Zikr counting is paused here") { StatusPill(conn, null) }
+        ScreenHeader("Lab", "Ring messages and the counting log") { StatusPill(conn, null) }
+        SectionCard("Counting") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (pause) "Paused: taps are not credited" else "On: taps are credited as usual")
+                    Text("Tests below pause it by themselves while they run.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                androidx.compose.material3.Switch(!pause, { on -> pause = !on; app.engine.setLabMode(!on) })
+            }
+        }
 
         SectionCard("Live") {
             Row(verticalAlignment = Alignment.Bottom) {
-                Text("${labCount ?: "–"}", style = CountStyle.copy(fontSize = 48.sp), color = MaterialTheme.colorScheme.primary)
+                Text("${(if (labOn) labCount else home.day.lastRingCount.takeIf { it >= 0 }) ?: "–"}", style = CountStyle.copy(fontSize = 48.sp), color = MaterialTheme.colorScheme.primary)
                 Text("  ring count (0x33)", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
             }
             if (status.isNotEmpty()) Mono(status)

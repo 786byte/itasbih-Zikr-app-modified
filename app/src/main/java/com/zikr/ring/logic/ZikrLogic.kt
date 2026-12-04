@@ -24,6 +24,8 @@ data class PlanItem(val id: Long, val name: String, val target: Int)
  * @param vibrated zikr that already got their target vibration today (round = until the count drops below target)
  * @param lastRingZikr the active zikr when [lastRingCount] was saved
  * @param lastRingTs the ring's own timestamp (0x33, epoch seconds) of that reading; 0 = unknown
+ * @param playing the zikr chosen with Play (-1 = none: plan order). Counts go to it until its target; then the
+ *   first unfinished zikr in plan order continues.
  * @param pendingLow a reading lower than [lastRingCount] that is not trusted yet (-1 = none). It becomes a
  *   reset only when the next reading continues from it; it never moves [lastRingCount] by itself.
  */
@@ -40,6 +42,7 @@ data class DayState(
     val lastRingZikr: Long = -1,
     val lastRingTs: Long = 0,
     val pendingLow: Int = -1,
+    val playing: Long = -1,
 ) {
     fun countOf(id: Long) = counts[id] ?: 0
 }
@@ -65,9 +68,21 @@ object ZikrLogic {
     /** Max counts accepted from one ring report; anything larger is treated as a bad read. */
     const val MAX_DELTA = 100_000
 
-    /** Index of the zikr I am on now (first one not finished), or -1 when all are done. */
-    fun activeIndex(plan: List<PlanItem>, s: DayState): Int =
-        plan.indexOfFirst { s.countOf(it.id) < it.target }
+    /** Index of the zikr I am on now: the one chosen with Play if it is not finished, else the first one not finished; -1 = all done. */
+    fun activeIndex(plan: List<PlanItem>, s: DayState): Int = activeIndex(plan, s.counts, s.playing)
+
+    private fun activeIndex(plan: List<PlanItem>, counts: Map<Long, Int>, playing: Long): Int {
+        val p = plan.indexOfFirst { it.id == playing }
+        if (p >= 0 && (counts[playing] ?: 0) < plan[p].target) return p
+        return plan.indexOfFirst { (counts[it.id] ?: 0) < it.target }
+    }
+
+    /** Play: recite [zikrId] now. Its count is kept; when it reaches its target, plan order continues. */
+    fun play(plan: List<PlanItem>, s: DayState, zikrId: Long): DayState {
+        val z = plan.firstOrNull { it.id == zikrId } ?: return s
+        if (s.countOf(z.id) >= z.target) return s
+        return s.copy(playing = zikrId, needRingWrite = true)
+    }
 
     fun isFinished(plan: List<PlanItem>, s: DayState) = plan.isNotEmpty() && activeIndex(plan, s) == -1
 
@@ -77,9 +92,10 @@ object ZikrLogic {
         val credits = mutableListOf<Credit>()
         val completed = mutableListOf<Long>()
         var extra = s.extra
+        var playing = s.playing
         var left = delta
         while (left > 0) {
-            val item = plan.firstOrNull { (counts[it.id] ?: 0) < it.target }
+            val item = plan.getOrNull(activeIndex(plan, counts, playing))
             if (item == null) {
                 extra += left; credits += Credit(null, left); left = 0
                 break
@@ -89,9 +105,9 @@ object ZikrLogic {
             counts[item.id] = have + take
             credits += Credit(item.id, take)
             left -= take
-            if (have + take >= item.target) completed += item.id
+            if (have + take >= item.target) { completed += item.id; if (item.id == playing) playing = -1 }
         }
-        val ns = s.copy(counts = counts, extra = extra)
+        val ns = s.copy(counts = counts, extra = extra, playing = playing)
         val finishedNow = completed.isNotEmpty() && isFinished(plan, ns)
         return Outcome(ns, delta, credits, completed, finishedNow)
     }
@@ -112,10 +128,11 @@ object ZikrLogic {
      *   [nowSec]): an old record the ring replays (history at connect). Ignored; the base stays.
      * - count < last otherwise: maybe a hand reset, maybe a stray frame. Kept as [DayState.pendingLow] only;
      *   the base does not move. The next reading decides: it continues from the low value (1..3 more) →
-     *   reset confirmed, credit that reading; it is ≥ last → the low value was not a reset.
+     *   reset confirmed, credit that reading; it is ≥ last → the low value was not a reset. [canConfirm] is
+     *   false for readings in a fast burst (a replay of old records): those never confirm a reset.
      * - unknown last (new ring): counts as one tap.
      */
-    fun read(s: DayState, count: Int, ts: Long = 0, nowSec: Long = 0): Reading {
+    fun read(s: DayState, count: Int, ts: Long = 0, nowSec: Long = 0, canConfirm: Boolean = true): Reading {
         val last = s.lastRingCount
         fun r(kind: Kind, credit: Int, base: Int, pending: Int = -1) = Reading(kind, credit, base, pending, count, last)
         if (last < 0) return r(Kind.FirstEver, 1, count)
@@ -129,7 +146,7 @@ object ZikrLogic {
         }
         if (isOld(s, ts, nowSec)) return r(Kind.Stale, 0, last, s.pendingLow)
         val p = s.pendingLow
-        if (p in 0 until count && count - p <= LIVE_MAX) return r(Kind.ResetConfirmed, count, count)
+        if (canConfirm && p in 0 until count && count - p <= LIVE_MAX) return r(Kind.ResetConfirmed, count, count)
         return r(Kind.LowPending, 0, last, count)
     }
 
@@ -167,7 +184,8 @@ object ZikrLogic {
         val target = plan.firstOrNull { it.id == zikrId }?.target ?: Int.MAX_VALUE
         // below target = a new round (may vibrate again on a live tap); at target by hand = no vibration later
         val vib = if (v < target) s.vibrated - zikrId else s.vibrated + zikrId
-        return planChanged(plan, s.copy(counts = s.counts + (zikrId to v), vibrated = vib))
+        val playing = if (zikrId == s.playing && v >= target) -1 else s.playing
+        return planChanged(plan, s.copy(counts = s.counts + (zikrId to v), vibrated = vib, playing = playing))
     }
 
     /**

@@ -20,6 +20,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,7 +47,7 @@ import com.zikr.ring.logic.PlanItem
 import com.zikr.ring.logic.ZikrLogic
 
 @Composable
-fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan: () -> Unit) {
+fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan: () -> Unit, openLab: () -> Unit = {}) {
     val home by app.engine.home.collectAsStateWithLifecycle()
     val conn by app.conn.state.collectAsStateWithLifecycle()
     val battery by app.conn.battery.collectAsStateWithLifecycle()
@@ -56,7 +60,12 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
 
     Box(modifier.background(Brush.verticalGradient(0f to cs.primaryContainer.copy(alpha = 0.55f), 0.45f to cs.background))) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
-            ScreenHeader("Zikr Ring", "Today · ${day.date}") { StatusPill(conn, null) }
+            ScreenHeader("Zikr Ring", "Today · ${day.date}") {
+                Column(horizontalAlignment = Alignment.End) {
+                    StatusPill(conn, null)
+                    TextButton(onClick = openLab) { Text("Lab / log") }
+                }
+            }
             battery?.let { b ->
                 val low = b <= 25
                 Pill("Ring battery $b%", dot = if (low) Palette.Bad else Palette.Ok)
@@ -99,7 +108,10 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
                     else -> {
                         val z = plan[active]
                         val c = day.countOf(z.id)
-                        Text("ZIKR ${active + 1} OF ${plan.size}", style = MaterialTheme.typography.labelSmall, color = cs.primary)
+                        Text(
+                            if (day.playing == z.id) "▶ PLAYING · ZIKR ${active + 1} OF ${plan.size}" else "ZIKR ${active + 1} OF ${plan.size}",
+                            style = MaterialTheme.typography.labelSmall, color = cs.primary,
+                        )
                         Text(z.name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                         Spacer(Modifier.height(12.dp))
                         ProgressRing(c.toFloat() / z.target, 260.dp) {
@@ -140,13 +152,16 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
                             Spacer(Modifier.height(8.dp))
                             Bar(if (z.target > 0) c.toFloat() / z.target else 1f, if (done) cs.secondary else cs.primary)
                         }
-                        DragHandle(Modifier.padding(start = 10.dp))
+                        if (!done && !isActive) IconButton(onClick = { app.engine.play(z.id) }, modifier = Modifier.padding(start = 4.dp)) {
+                            Icon(Icons.Filled.PlayArrow, "Recite ${z.name} now", tint = cs.primary)
+                        }
+                        DragHandle(Modifier.padding(start = if (!done && !isActive) 0.dp else 10.dp))
                     }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.Center) {
                 Text(
-                    "Tap a zikr to adjust its count · Long-press to reorder · Resets at midnight (Asia/Dhaka) · $APP_VERSION",
+                    "▶ = recite that zikr now · Tap a zikr to adjust its count · Long-press to reorder · Resets at midnight (Asia/Dhaka) · $APP_VERSION",
                     style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                 )
             }

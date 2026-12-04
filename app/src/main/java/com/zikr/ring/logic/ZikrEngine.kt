@@ -134,15 +134,39 @@ class ZikrEngine(
         }
     }
 
-    private suspend fun onCount(ringCount: Int, ts: Long) = lock.withLock {
-        if (!core.labMode) ensureToday()
-        val pay = _payMode.value.takeIf { it >= 0 }?.let { id ->
-            PayMode(id, core.plan.firstOrNull { it.id == id }?.name ?: "?", debts.totals()[id] ?: 0)
+    private suspend fun payMode(): PayMode? = _payMode.value.takeIf { it >= 0 }?.let { id ->
+        PayMode(id, core.plan.firstOrNull { it.id == id }?.name ?: "?", debts.totals()[id] ?: 0)
+    }
+
+    private suspend fun onCount(ringCount: Int, ts: Long) {
+        lock.withLock {
+            if (!core.labMode) ensureToday()
+            core.countExtraToDebt = prefs.countExtraToDebt
+            apply(core.ringCount(ringCount, payMode(), ts))
+            _labCount.value = core.labCount
+            save(); publish()
         }
-        core.countExtraToDebt = prefs.countExtraToDebt
-        apply(core.ringCount(ringCount, pay, ts))
-        _labCount.value = core.labCount
-        save(); publish()
+        if (core.inWindow) scheduleSettle()
+    }
+
+    private var settleJob: Job? = null
+
+    /** Connect window: when the ring is quiet, use only its highest reading. */
+    private fun scheduleSettle() {
+        if (settleJob?.isActive == true) return
+        settleJob = scope.launch {
+            while (true) {
+                delay(250)
+                val done = lock.withLock {
+                    when {
+                        !core.inWindow -> true
+                        core.settleDue() -> { apply(core.settle(payMode())); save(); publish(); true }
+                        else -> false
+                    }
+                }
+                if (done) break
+            }
+        }
     }
 
     /** Applies the core's effects in order. Must hold [lock]. */
@@ -218,6 +242,9 @@ class ZikrEngine(
 
     /** Manual adjust from Home: set today's count of one zikr (the ring and its saved count are not touched). */
     fun adjust(zikrId: Long, value: Int) = act { ensureToday(); core.adjust(zikrId, value) }
+
+    /** Play button: recite this zikr now. */
+    fun play(zikrId: Long) = act { ensureToday(); core.play(zikrId) }
 
     fun resetToday() = act { core.resetToday(today()) }
 

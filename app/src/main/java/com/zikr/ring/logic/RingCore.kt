@@ -61,49 +61,67 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
 
     fun connected(): List<Effect> {
         connected = true; synced = false
-        return listOf(Effect.Log("Ring ready. Counts stay as they are; the next ring count is compared with the saved ${day.lastRingCount}"))
+        val d = day
+        return listOf(Effect.Log(
+            "CONNECT lastRingCount=${d.lastRingCount} (saved ${fmtTime(d.lastRingTime)}, zikr ${name(d.lastRingZikr)}, ring ts ${d.lastRingTs}) " +
+                "ringNow=? waiting for the ring's 0x33. Counts are not changed by connecting",
+        ))
     }
 
     fun disconnected() { connected = false; synced = false }
 
-    fun ringCount(count: Int, pay: PayMode? = null): List<Effect> {
+    /**
+     * A ring reading (0x33). [ts] = the ring's own timestamp in the frame (epoch seconds, 0 = unknown).
+     * Only (ringNow − lastRingCount) is ever credited; see [ZikrLogic.read] for low and old readings.
+     */
+    fun ringCount(count: Int, pay: PayMode? = null, ts: Long = 0): List<Effect> {
         val now = clock()
         val fx = mutableListOf<Effect>()
+        val rts = plausibleTs(ts, now)
         if (labMode) {
             labCount = count; synced = true
-            day = day.copy(lastRingCount = count, lastRingTime = now)
+            day = day.copy(lastRingCount = count, lastRingTime = now, lastRingTs = if (rts > 0) rts else day.lastRingTs, pendingLow = -1)
+            fx += Effect.Log("LAB lastRingCount=$count (Lab reading, not credited)")
             return fx
         }
         val first = !synced
         synced = true
-        val last = day.lastRingCount
-        val d = ZikrLogic.ringDelta(day, count)
-        if (d.delta == 0 && !d.wentDown) {
-            day = day.copy(lastRingTime = now)
-            if (first) fx += Effect.Log("Ring count $count = saved count: no new taps, nothing credited")
-            return fx + writeTask()
+        val r = ZikrLogic.read(day, count, rts, now / 1000)
+        // live = a fresh tap: not the first reading after a connect, 1..3 new, and not an old (replayed) record
+        val live = !first && r.kind == ZikrLogic.Kind.New && r.credit in 1..ZikrLogic.LIVE_MAX && !ZikrLogic.isOld(day, rts, now / 1000)
+        val used = if (pay != null && r.moved && r.credit > 0) minOf(pay.owed, r.credit) else 0
+        val credit = r.credit - used
+        val tag = when (r.kind) {
+            ZikrLogic.Kind.New -> if (live) "live" else if (first) "connect reading, catch-up" else "catch-up"
+            ZikrLogic.Kind.Same -> if (first) "connect reading, no new taps" else "same count again"
+            ZikrLogic.Kind.FirstEver -> "first reading of this ring: counts as one tap"
+            ZikrLogic.Kind.Stale -> "OLD record (ring ts $rts < ${day.lastRingTs}), ignored"
+            ZikrLogic.Kind.LowPending -> "lower than saved: NOT trusted yet, saved count kept"
+            ZikrLogic.Kind.ResetConfirmed -> "ring was reset (confirmed by ${day.pendingLow} then $count)"
+            ZikrLogic.Kind.TooBig -> "jump too big, misread ignored, saved count kept"
         }
-        val live = !first && !d.wentDown && d.delta in 1..LIVE_MAX
-        val used = if (pay != null && !d.ignored && d.delta > 0) minOf(pay.owed, d.delta) else 0
+        fx += Effect.Log("lastRingCount=${r.last} ringNow=$count delta=${count - r.last} credited=$credit${if (used > 0) " debt=$used" else ""} ($tag)")
         if (used > 0) {
             fx += Effect.PayDebt(pay!!.zikrId, pay.name, used)
             if (used >= pay.owed) fx += listOf(Effect.Log("Debt of ${pay.name} is paid off: pay-debt mode off"), Effect.PayModeOff)
         }
-        val out = ZikrLogic.applyRing(plan, day, count, d, d.delta - used, now)
-        if (d.wentDown) {
-            val why = if (now - resetFrameAt < 10 * 60_000L) "hand reset (0x3B/0x3C seen)" else "maybe a hand reset while offline"
-            val note = "ring count went down: $last to $count, $why"
-            fx += Effect.Log("WARNING: $note. Crediting $count")
-            fx += Effect.Event("warning", note, ringCount = count)
+        val out = ZikrLogic.applyRing(plan, day, r, credit, now, rts)
+        when (r.kind) {
+            ZikrLogic.Kind.ResetConfirmed -> {
+                val why = if (now - resetFrameAt < 10 * 60_000L) "hand reset (0x3B/0x3C seen)" else "maybe a hand reset while offline"
+                val note = "ring count went down: ${r.last} to $count, $why"
+                fx += Effect.Log("WARNING: $note. Crediting $count")
+                fx += Effect.Event("warning", note, ringCount = count)
+            }
+            ZikrLogic.Kind.LowPending -> fx += Effect.Event("warning", "ring reported $count below the saved ${r.last}; waiting for the next reading", ringCount = count)
+            ZikrLogic.Kind.TooBig -> fx += Effect.Event("warning", "ring count jump too big: ${r.last} to $count, ignored", ringCount = count)
+            ZikrLogic.Kind.Stale -> fx += Effect.Event("event", "old ring record $count (ring ts $rts) ignored", ringCount = count)
+            else -> {}
         }
-        if (out.ignored) {
-            fx += Effect.Log("Ring count $count looks wrong (jump of ${d.delta}), ignored")
-            fx += Effect.Event("warning", "ring count jump too big: $last to $count, ignored", ringCount = count)
-        }
+        if (!r.moved) { day = out.state; return fx + writeTask() } // keeps pendingLow; lastRingCount unchanged
         val newDone = out.completed.filter { it !in day.vibrated }
         day = out.state.copy(vibrated = out.state.vibrated + out.completed)
         if (out.credits.isNotEmpty()) fx += Effect.Credited(out.credits, count, if (live) null else "catch-up")
-        if (!live && d.delta > 0 && !out.ignored) fx += Effect.Log("Ring count $count: catch-up of ${d.delta} (last $last), credited silently")
         val extra = out.credits.filter { it.zikrId == null }.sumOf { it.amount }
         if (extra > 0 && countExtraToDebt) fx += Effect.PayExtra(extra)
         if (out.completed.isNotEmpty()) {
@@ -114,12 +132,17 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
             val z = plan.first { it.id == newDone.last() }
             fx += Effect.Vibrate("live tap reached ${day.countOf(z.id)}/${z.target} for ${z.name}")
         }
-        if (!live && !out.ignored && out.credits.isNotEmpty()) {
+        if (!live && out.credits.isNotEmpty()) {
             day = day.copy(needRingWrite = true)
-            if (d.delta > 1) fx += Effect.CatchUp(summary(out.credits))
+            if (r.credit > 1) fx += Effect.CatchUp(summary(out.credits))
         }
         return fx + writeTask()
     }
+
+    /** A ring timestamp is used only when it looks like a real date (2024 .. now + 1 day). */
+    private fun plausibleTs(ts: Long, nowMs: Long) = if (ts in 1_704_067_200L..(nowMs / 1000 + 86_400)) ts else 0L
+
+    private fun fmtTime(ms: Long) = if (ms <= 0) "never" else java.time.Instant.ofEpochMilli(ms).atZone(DHAKA).toLocalDateTime().toString()
 
     private fun summary(credits: List<Credit>): String {
         val parts = credits.groupBy { it.zikrId }.map { (id, c) -> "${c.sumOf { it.amount }} ${if (id == null) "extra" else name(id)}" }
@@ -130,7 +153,7 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
     fun handResetBefore(before: Int?): List<Effect> {
         resetFrameAt = clock()
         if (labMode) return listOf(Effect.Log("0x3B in Lab mode: not used"))
-        val out = ZikrLogic.onHandReset(plan, day, before, live = synced, now = clock())
+        val out = ZikrLogic.onHandReset(plan, day, before, live = synced && connected, now = clock())
             ?: return listOf(
                 Effect.Log("0x3B hand reset frame (count before ${before ?: "?"}): not used, saved count stays ${day.lastRingCount}. " +
                     "A real reset shows as a lower count on the next tap"),
@@ -180,8 +203,12 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
         return listOf(Effect.Log("Today reset by user"), Effect.Event("event", "reset today by user")) + writeTask()
     }
 
-    /** A different ring was chosen: its count is unknown. */
-    fun ringChanged() { day = day.copy(lastRingCount = -1, needRingWrite = true); synced = false }
+    /** A DIFFERENT ring was chosen (not the same one again): its count is unknown. */
+    fun ringChanged(): List<Effect> {
+        val old = day.lastRingCount
+        day = day.copy(lastRingCount = -1, lastRingTs = 0, pendingLow = -1, needRingWrite = true); synced = false
+        return listOf(Effect.Log("New ring chosen: lastRingCount $old -> unknown"), Effect.Event("event", "new ring chosen, saved ring count $old cleared"))
+    }
 
     /** The 0x39 write did not go out: try again at the next chance. */
     fun taskFailed() { day = day.copy(needRingWrite = true) }
@@ -194,8 +221,4 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
         return listOf(Effect.Task(t))
     }
 
-    companion object {
-        /** Deltas up to this are live taps (two or three notifications can arrive together). */
-        const val LIVE_MAX = 3
-    }
 }

@@ -128,19 +128,19 @@ class ZikrEngine(
 
     private suspend fun onFrame(f: Frame) {
         when (f.cmd) {
-            Cmd.TAP -> Protocol.tapCount(f.payload)?.let { onCount(it) }
+            Cmd.TAP -> Protocol.tapCount(f.payload)?.let { onCount(it, Protocol.tapTime(f.payload)) }
             Cmd.RESET_BEFORE -> lock.withLock { apply(core.handResetBefore(Protocol.resetCount(f.payload))); save(); publish() }
             Cmd.RESET_AFTER -> lock.withLock { apply(core.handResetAfter()) }
         }
     }
 
-    private suspend fun onCount(ringCount: Int) = lock.withLock {
+    private suspend fun onCount(ringCount: Int, ts: Long) = lock.withLock {
         if (!core.labMode) ensureToday()
         val pay = _payMode.value.takeIf { it >= 0 }?.let { id ->
             PayMode(id, core.plan.firstOrNull { it.id == id }?.name ?: "?", debts.totals()[id] ?: 0)
         }
         core.countExtraToDebt = prefs.countExtraToDebt
-        apply(core.ringCount(ringCount, pay))
+        apply(core.ringCount(ringCount, pay, ts))
         _labCount.value = core.labCount
         save(); publish()
     }
@@ -156,7 +156,7 @@ class ZikrEngine(
             is Effect.Task -> {
                 val t = e.task
                 if (conn.send(Cmd.TASK, Protocol.taskPayload(t.current, t.target, vib = 0))) {
-                    log.add("0x39 sent: ${core.plan.firstOrNull { it.id == t.zikrId }?.name} ${t.current}/${t.target}, vib 0. The ring keeps its own count")
+                    log.add("0x39 sent: ${core.plan.firstOrNull { it.id == t.zikrId }?.name}, currentCount=${t.current} (= ring's own count, not the app's) target=${t.target}, vib 0")
                 } else core.taskFailed()
             }
             is Effect.Credited -> record(e)
@@ -221,8 +221,8 @@ class ZikrEngine(
 
     fun resetToday() = act { core.resetToday(today()) }
 
-    /** New ring chosen: its count is unknown. */
-    fun ringChanged() = act { core.ringChanged(); emptyList() }
+    /** A ring was chosen in Settings. Only a DIFFERENT ring clears the saved count; the same ring keeps it. */
+    fun ringChanged(sameRing: Boolean) = act { if (sameRing) listOf(Effect.Log("Same ring chosen again: lastRingCount ${core.day.lastRingCount} kept")) else core.ringChanged() }
 
     fun dismissNotice() { notice = null; publish() }
 

@@ -8,7 +8,7 @@ class BackupCodecTest {
     private val sample = BackupData(
         exportedAt = 1_764_700_000_000,
         zikr = listOf(Zikr(1, "Astaghfirullah Lazim", 1000, 0), Zikr(2, "সুবহানাল্লাহ", 33, 1)),
-        dayState = DayStateRow(0, "2026-12-03", "1:900,2:3", 0, 903, false, 1, 1000, -1, 1_764_700_000_500, "1"),
+        dayState = DayStateRow(0, "2026-12-03", "1:900,2:3", 0, 903, false, 1, 1000, -1, 1_764_700_000_500, "1", 1, 1_764_700_000, -1),
         zikrDays = listOf(ZikrDay("2026-12-02", 1, "Astaghfirullah Lazim", 900, 1000)),
         debts = listOf(
             DebtRow(7, 1, "Astaghfirullah Lazim", "2026-12-02", 100, "shortfall", 123, null),

@@ -123,9 +123,12 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth().clickable {
                             scanJob?.cancel(); scanJob = null
+                            // same ring as the saved count (also after "Forget ring", or an upgrade with the ring already chosen)
+                            val same = (app.prefs.countRingAddress ?: app.prefs.deviceAddress) == d.address
+                            app.prefs.countRingAddress = d.address
                             app.prefs.deviceAddress = d.address; app.prefs.deviceName = d.name
                             deviceName = d.name ?: d.address
-                            app.engine.ringChanged()
+                            app.engine.ringChanged(sameRing = same)
                             app.conn.start(d.address)
                             RingService.start(ctx)
                             found.clear()

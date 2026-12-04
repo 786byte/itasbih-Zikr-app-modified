@@ -42,6 +42,12 @@ data class DayStateRow(
     @ColumnInfo(defaultValue = "0") val lastRingTime: Long = 0,
     /** Zikr ids that already got today's target vibration, comma separated. */
     @ColumnInfo(defaultValue = "") val vibrated: String = "",
+    /** The active zikr when lastRingCount was saved. */
+    @ColumnInfo(defaultValue = "-1") val lastRingZikr: Long = -1,
+    /** The ring's own timestamp (0x33) of that reading, epoch seconds; 0 = unknown. */
+    @ColumnInfo(defaultValue = "0") val lastRingTs: Long = 0,
+    /** A lower reading not trusted yet (-1 = none). Never moves lastRingCount by itself. */
+    @ColumnInfo(defaultValue = "-1") val pendingLow: Int = -1,
 )
 
 /**
@@ -125,7 +131,7 @@ interface BackupDao {
         Zikr::class, DayStateRow::class, CountLog::class,
         PrayerDay::class, TodoItem::class, TodoCheck::class, Dua::class, DuaCheck::class, ZikrDay::class, DebtRow::class,
     ],
-    version = 4, exportSchema = false,
+    version = 5, exportSchema = false,
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): ZikrDao
@@ -134,12 +140,21 @@ abstract class AppDb : RoomDatabase() {
 
     companion object {
         fun create(ctx: Context): AppDb =
-            Room.databaseBuilder(ctx, AppDb::class.java, "zikr.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+            Room.databaseBuilder(ctx, AppDb::class.java, "zikr.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
 
         /** v0.2: remember the count we wrote with 0x39 until a tap confirms it. Keeps plan and history. */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE day_state ADD COLUMN writtenCount INTEGER NOT NULL DEFAULT -1")
+            }
+        }
+
+        /** v0.5: the zikr and the ring's timestamp with lastRingCount, and an untrusted lower reading. */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE day_state ADD COLUMN lastRingZikr INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE day_state ADD COLUMN lastRingTs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE day_state ADD COLUMN pendingLow INTEGER NOT NULL DEFAULT -1")
             }
         }
 

@@ -5,31 +5,63 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A fake ring: it counts every tap itself (like the real ring), sends 0x33 only while connected, and can replay
- * its count and old reset frames (0x3B/0x3C) when it reconnects. The app side is [RingCore]; "force close"
- * rebuilds the core from the saved Room row, like a fresh app start.
+ * A fake ring: it counts every tap itself (like the real ring), stamps each tap with its own clock, keeps a
+ * history of taps, and sends 0x33 only while connected. At reconnect it can (like suspected of the real ring):
+ * send its current count, replay old 0x33 history records, send a 0x33 with count 0 or a garbled count, and
+ * send old reset frames (0x3B/0x3C). It can also adopt the currentCount of a 0x39 write as its own count.
+ * "Force close" rebuilds the core from the saved Room row, like a fresh app start.
  */
-class FakeRing(private val plan: List<PlanItem>, var replayOnConnect: Boolean = true, var oldResetFrames: Boolean = true) {
+class FakeRing(
+    private val plan: List<PlanItem>,
+    var replayOnConnect: Boolean = true,
+    var oldResetFrames: Boolean = true,
+    var replayHistory: Boolean = false,
+    var zeroFrameOnConnect: Boolean = false,
+    var garbageOnConnect: Boolean = false,
+    var takesTaskCount: Boolean = false,
+) {
+    var nowMs = 1_796_342_400_000L // 2026-12-04, the phone's clock
     var ringCount = 0
     var connected = false
-    var core = RingCore { 1_000L }.also { it.load(plan, DayState(date = "2026-12-04", lastRingCount = 0)) }
+    private val history = mutableListOf<Pair<Long, Int>>() // (ring ts, count) of every tap
+    var core = newCore(DayState(date = "2026-12-04", lastRingCount = 0))
     val effects = mutableListOf<Effect>()
+
+    private fun newCore(day: DayState) = RingCore { nowMs }.also { it.load(plan, day) }
 
     val vibrations get() = effects.filterIsInstance<Effect.Vibrate>()
     val tasks get() = effects.filterIsInstance<Effect.Task>()
     val total get() = core.day.counts.values.sum() + core.day.extra
     fun count(id: Long) = core.day.countOf(id)
+    private val ts get() = nowMs / 1000
+
+    /** The phone gets the core's effects; a 0x39 may be adopted by the ring. */
+    fun take(fx: List<Effect>) {
+        effects += fx
+        if (takesTaskCount && connected) fx.filterIsInstance<Effect.Task>().lastOrNull()?.let { ringCount = it.task.current }
+    }
+
+    fun send(count: Int, at: Long = ts) = take(core.ringCount(count, ts = at))
 
     fun tap(n: Int = 1) = repeat(n) {
+        nowMs += 1000
         ringCount++
-        if (connected) effects += core.ringCount(ringCount)
+        history += ts to ringCount
+        if (connected) send(ringCount)
     }
+
+    /** Time passes with no taps (the phone is away). */
+    fun wait(minutes: Int) { nowMs += minutes * 60_000L }
 
     fun connect() {
         connected = true
-        effects += core.connected()
-        if (oldResetFrames) { effects += core.handResetBefore(0); effects += core.handResetAfter() } // stale records
-        if (replayOnConnect) effects += core.ringCount(ringCount)
+        nowMs += 2000
+        take(core.connected())
+        if (oldResetFrames) { take(core.handResetBefore(0)); take(core.handResetAfter()) } // stale records
+        if (replayHistory) history.toList().forEach { (t, c) -> send(c, t) } // every tap of today, old timestamps
+        if (zeroFrameOnConnect) send(0)
+        if (garbageOnConnect) send(Int.MAX_VALUE)
+        if (replayOnConnect) send(ringCount) // the ring's current count right after connect
     }
 
     fun disconnect() { connected = false; core.disconnected() }
@@ -37,7 +69,7 @@ class FakeRing(private val plan: List<PlanItem>, var replayOnConnect: Boolean = 
     /** App force-closed and opened again: only what was saved in Room survives. */
     fun restartApp() {
         val saved = core.day.toRow()
-        core = RingCore { 1_000L }.also { it.load(plan, saved.toState()) }
+        core = newCore(saved.toState())
         if (connected) { connected = false; connect() }
     }
 }
@@ -92,7 +124,7 @@ class RingCoreTest {
         r.connect()
         assertEquals(listOf(100, 200, 200, 0), plan.map { r.count(it.id) })
         assertTrue(r.vibrations.isEmpty())
-        assertEquals(RingTask(4, 0, 1000), r.tasks.last().task)
+        assertEquals(RingTask(4, 500, 1500), r.tasks.last().task) // current = the ring's own count
         val summary = r.effects.filterIsInstance<Effect.CatchUp>().single().summary
         assertEquals("Offline: 100 Durood, 200 Alhamdulillah, 200 Allahu credited", summary)
         // next live taps are counted, still no vibration
@@ -118,9 +150,9 @@ class RingCoreTest {
         r.tap() // 100/100 live
         assertEquals(1, r.vibrations.size)
         assertEquals("live tap reached 100/100 for Durood", r.vibrations.single().reason)
-        assertEquals(RingTask(2, 0, 200), r.tasks.last().task)
+        assertEquals(RingTask(2, 100, 300), r.tasks.last().task)
         // repeated notification, reconnects and an app restart cannot repeat it
-        r.effects += r.core.ringCount(r.ringCount)
+        r.send(r.ringCount)
         repeat(3) { r.disconnect(); r.connect() }
         r.restartApp()
         r.tap(5)
@@ -131,16 +163,16 @@ class RingCoreTest {
     @Test fun twoNotificationsTogetherStillCountAsLive() {
         val r = FakeRing(plan)
         r.connect(); r.tap(98)
-        r.ringCount += 2 // two taps arrive in one notification
-        r.effects += r.core.ringCount(r.ringCount)
+        r.nowMs += 1000; r.ringCount += 2 // two taps arrive in one notification
+        r.send(r.ringCount)
         assertEquals(1, r.vibrations.size)
     }
 
     @Test fun bigJumpWhileConnectedIsCatchUp() {
         val r = FakeRing(plan)
         r.connect(); r.tap(50)
-        r.ringCount += 60 // missed notifications
-        r.effects += r.core.ringCount(r.ringCount)
+        r.nowMs += 1000; r.ringCount += 60 // missed notifications
+        r.send(r.ringCount)
         assertEquals(100, r.count(1))
         assertEquals(10, r.count(2))
         assertTrue(r.vibrations.isEmpty())
@@ -152,10 +184,89 @@ class RingCoreTest {
         r.disconnect()
         r.ringCount = 0; r.tap(5) // hand reset while offline, then 5 taps
         r.connect()
-        assertEquals(405, r.count(1))
-        assertEquals(5, r.core.day.lastRingCount)
-        val w = r.effects.filterIsInstance<Effect.Event>().single { it.kind == "warning" }
-        assertTrue(w.note, w.note.startsWith("ring count went down: 400 to 5"))
+        assertEquals(400, r.count(1)) // a single lower reading is not trusted yet
+        assertEquals(400, r.core.day.lastRingCount)
+        r.tap() // 6 continues from 5: the reset is confirmed, 6 taps since the reset are credited
+        assertEquals(406, r.count(1))
+        assertEquals(6, r.core.day.lastRingCount)
+        val w = r.effects.filterIsInstance<Effect.Event>().last { it.kind == "warning" }
+        assertTrue(w.note, w.note.startsWith("ring count went down: 400 to 6"))
+    }
+
+    // ---- the reported bug: 300 synced, 84 offline, reconnect must be 384 (was 684) ----
+
+    private fun synced300(f: FakeRing): FakeRing { f.connect(); f.tap(300); assertEquals(300, f.total); return f }
+
+    private fun offline84ThenReconnect(f: FakeRing): FakeRing {
+        f.disconnect(); f.wait(5); f.tap(84); f.wait(5) // ring shows 384
+        f.connect()
+        return f
+    }
+
+    @Test fun bug300Plus84OfflineIs384() {
+        val r = offline84ThenReconnect(synced300(FakeRing(astaghfirullah)))
+        assertEquals(384, r.total)
+        assertEquals(384, r.core.day.lastRingCount)
+        val line = r.effects.filterIsInstance<Effect.Log>().map { it.text }.last { it.startsWith("lastRingCount=") }
+        assertEquals("lastRingCount=300 ringNow=384 delta=84 credited=84 (connect reading, catch-up)", line)
+        assertTrue(r.vibrations.isEmpty())
+    }
+
+    @Test fun bug384WhateverTheRingSendsAtConnect() {
+        val cases = mapOf(
+            "old history records" to FakeRing(astaghfirullah, replayHistory = true),
+            "a 0x33 with count 0" to FakeRing(astaghfirullah, zeroFrameOnConnect = true),
+            "a garbled 0x33" to FakeRing(astaghfirullah, garbageOnConnect = true),
+            "old reset frames" to FakeRing(astaghfirullah, oldResetFrames = true),
+            "ring adopts the 0x39 count" to FakeRing(astaghfirullah, takesTaskCount = true),
+            "everything at once" to FakeRing(astaghfirullah, replayHistory = true, zeroFrameOnConnect = true, garbageOnConnect = true, takesTaskCount = true),
+        )
+        for ((name, f) in cases) {
+            val r = offline84ThenReconnect(synced300(f))
+            assertEquals(name, 384, r.total)
+            r.tap(2)
+            assertEquals(name, 386, r.total)
+            assertTrue(name, r.vibrations.isEmpty())
+        }
+    }
+
+    @Test fun bug384AfterTheAppWasKilledWhileOffline() {
+        val r = synced300(FakeRing(astaghfirullah, replayHistory = true, zeroFrameOnConnect = true))
+        r.disconnect(); r.tap(84); r.restartApp(); r.wait(3); r.connect()
+        assertEquals(384, r.total)
+    }
+
+    @Test fun bug384WhenTheSavedRingTimeIsUnknown() {
+        // upgrade from v0.4: no ring timestamp saved yet; the history replay still must not count twice
+        val r = synced300(FakeRing(astaghfirullah, replayHistory = true))
+        r.disconnect(); r.wait(5); r.tap(84); r.wait(5)
+        r.core.load(r.core.plan, r.core.day.copy(lastRingTs = 0))
+        r.connect()
+        assertEquals(384, r.total)
+    }
+
+    @Test fun repeatedReconnectsWithNoTapsKeep300() {
+        for (f in listOf(FakeRing(astaghfirullah), FakeRing(astaghfirullah, replayHistory = true, zeroFrameOnConnect = true, garbageOnConnect = true, takesTaskCount = true))) {
+            val r = synced300(f)
+            repeat(10) { r.disconnect(); r.wait(1); r.connect() }
+            r.restartApp()
+            repeat(3) { r.disconnect(); r.restartApp(); r.connect() }
+            assertEquals(300, r.total)
+            assertEquals(300, r.core.day.lastRingCount)
+        }
+    }
+
+    @Test fun zikrSwitchManualSetAndRolloverNeverMoveTheSavedCount() {
+        val r = FakeRing(listOf(PlanItem(1, "Astaghfirullah", 250), PlanItem(2, "Durood", 1000)), takesTaskCount = true)
+        synced300(r) // 250 + 50: switched zikr on the way
+        assertEquals(300, r.core.day.lastRingCount)
+        r.take(r.core.adjust(2, 10))
+        assertEquals(300, r.core.day.lastRingCount)
+        r.take(r.core.newDay("2026-12-05"))
+        assertEquals(300, r.core.day.lastRingCount)
+        assertEquals(300, r.ringCount) // the 0x39 writes carried the ring's own count, so even an adopting ring kept 300
+        r.disconnect(); r.tap(84); r.connect()
+        assertEquals(84, r.total) // new day: only the 84 new taps
     }
 
     @Test fun liveHandResetIsFollowed() {
@@ -174,7 +285,7 @@ class RingCoreTest {
         val reordered = listOf(plan[1], plan[0], plan[2], plan[3])
         r.effects += r.core.setPlan(reordered)
         assertEquals(50, r.count(1))
-        assertEquals(RingTask(2, 0, 200), r.tasks.last().task)
+        assertEquals(RingTask(2, 50, 250), r.tasks.last().task)
         // manual edit up to the target and back
         r.effects += r.core.adjust(2, 200)
         r.effects += r.core.adjust(2, 0)

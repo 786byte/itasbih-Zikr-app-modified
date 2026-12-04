@@ -22,7 +22,7 @@ class ZikrLogicTest {
         assertEquals(listOf(1L, 2L), out.completed)
         assertEquals(2, ZikrLogic.activeIndex(plan, out.state))
         assertTrue(out.state.needRingWrite)
-        assertEquals(RingTask(3, 300, 1000), ZikrLogic.ringTask(plan, out.state))
+        assertEquals(RingTask(3, 2300, 3000), ZikrLogic.ringTask(plan, out.state)) // ring count 2300, 700 left
         assertFalse(out.finishedNow)
     }
 
@@ -38,7 +38,7 @@ class ZikrLogicTest {
         val out = ZikrLogic.onRingCount(plan, fresh, 1000)
         assertEquals(listOf(1000, 0, 0), counts(out.state))
         assertEquals(listOf(1L), out.completed)
-        assertEquals(RingTask(2, 0, 1000), ZikrLogic.ringTask(plan, out.state))
+        assertEquals(RingTask(2, 1000, 2000), ZikrLogic.ringTask(plan, out.state))
         val written = ZikrLogic.afterRingWrite(out.state, ZikrLogic.ringTask(plan, out.state)!!)
         assertEquals(1000, written.lastRingCount) // a 0x39 write never moves lastRingCount
         assertFalse(written.needRingWrite)
@@ -64,13 +64,32 @@ class ZikrLogicTest {
         assertEquals(listOf(1000, 1000, 301), counts(next.state))
     }
 
-    @Test fun ruleCountMinusLastElseResetCreditsCount() {
+    @Test fun ruleCountMinusLastElseConfirmedResetCreditsCount() {
         var s = fresh.copy(lastRingCount = 50)
         s = ZikrLogic.onRingCount(plan, s, 53).state
         assertEquals(listOf(3, 0, 0), counts(s))
-        s = ZikrLogic.onRingCount(plan, s, 2).state // lower: reset, credit 2
-        assertEquals(listOf(5, 0, 0), counts(s))
-        assertEquals(2, s.lastRingCount)
+        s = ZikrLogic.onRingCount(plan, s, 2).state // lower: not trusted yet
+        assertEquals(listOf(3, 0, 0), counts(s))
+        assertEquals(53, s.lastRingCount)
+        assertEquals(2, s.pendingLow)
+        s = ZikrLogic.onRingCount(plan, s, 3).state // continues from 2: reset confirmed, credit 3
+        assertEquals(listOf(6, 0, 0), counts(s))
+        assertEquals(3, s.lastRingCount)
+    }
+
+    @Test fun strayLowReadingIsDroppedWhenTheNextOneIsHigher() {
+        var s = fresh.copy(lastRingCount = 300)
+        s = ZikrLogic.onRingCount(plan, s, 0).state
+        s = ZikrLogic.onRingCount(plan, s, 384).state
+        assertEquals(listOf(84, 0, 0), counts(s))
+        assertEquals(-1, s.pendingLow)
+    }
+
+    @Test fun oldRecordIsIgnored() {
+        val s = fresh.copy(lastRingCount = 300, lastRingTs = 1_796_342_700)
+        val r = ZikrLogic.read(s, 10, ts = 1_796_342_500, nowSec = 1_796_342_800)
+        assertEquals(ZikrLogic.Kind.Stale, r.kind)
+        assertEquals(300, r.base)
     }
 
     @Test fun rolloverKeepsSavedRingCount() {
@@ -115,8 +134,10 @@ class ZikrLogicTest {
 
     @Test fun lowerCountWithoutResetEventIsNewCounts() {
         val s = fresh.copy(counts = mapOf(1L to 400), lastRingCount = 400)
-        val out = ZikrLogic.onRingCount(plan, s, 5)
-        assertEquals(listOf(405, 0, 0), counts(out.state))
+        val low = ZikrLogic.onRingCount(plan, s, 5)
+        assertEquals(listOf(400, 0, 0), counts(low.state))
+        val out = ZikrLogic.onRingCount(plan, low.state, 6)
+        assertEquals(listOf(406, 0, 0), counts(out.state))
     }
 
     @Test fun unknownRingCountCountsOneTap() {
@@ -129,7 +150,7 @@ class ZikrLogicTest {
     @Test fun absurdDeltaIsIgnored() {
         val out = ZikrLogic.onRingCount(plan, fresh, 5_000_000)
         assertEquals(listOf(0, 0, 0), counts(out.state))
-        assertEquals(5_000_000, out.state.lastRingCount)
+        assertEquals(0, out.state.lastRingCount) // a misread never moves the saved count
         assertTrue(out.ignored)
     }
 
@@ -140,7 +161,7 @@ class ZikrLogicTest {
         assertEquals(listOf(0, 0, 0), counts(r))
         assertEquals(0, ZikrLogic.activeIndex(plan, r))
         assertTrue(r.needRingWrite)
-        assertEquals(RingTask(1, 0, 1000), ZikrLogic.ringTask(plan, r))
+        assertEquals(RingTask(1, 400, 1400), ZikrLogic.ringTask(plan, r))
         // ring not reachable at midnight: kept counting 400 -> 520 after midnight, only 120 are today's
         val out = ZikrLogic.onRingCount(plan, r, 520)
         assertEquals(listOf(120, 0, 0), counts(out.state))
@@ -189,9 +210,9 @@ class ZikrLogicTest {
 
     @Test fun payModeCreditsOnlyTheRest() {
         val s = fresh.copy(lastRingCount = 100)
-        val d = ZikrLogic.ringDelta(s, 110)
-        assertEquals(10, d.delta)
-        val out = ZikrLogic.applyRing(plan, s, 110, d, credit = 4) // 6 went to debt
+        val d = ZikrLogic.read(s, 110)
+        assertEquals(10, d.credit)
+        val out = ZikrLogic.applyRing(plan, s, d, credit = 4) // 6 went to debt
         assertEquals(4, out.state.countOf(1))
         assertEquals(110, out.state.lastRingCount)
     }

@@ -9,6 +9,10 @@ class Prefs(ctx: Context) {
     var deviceAddress: String?
         get() = sp.getString("address", null)
         set(v) = sp.edit().putString("address", v).apply()
+    /** The ring the saved lastRingCount belongs to. Not cleared by "Forget ring", so choosing it again keeps the count. */
+    var countRingAddress: String?
+        get() = sp.getString("countRingAddress", null)
+        set(v) = sp.edit().putString("countRingAddress", v).apply()
     var deviceName: String?
         get() = sp.getString("name", null)
         set(v) = sp.edit().putString("name", v).apply()

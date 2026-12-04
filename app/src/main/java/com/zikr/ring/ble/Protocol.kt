@@ -104,6 +104,9 @@ object Protocol {
     fun tapCount(payload: ByteArray): Int? =
         if (payload.size >= 10) u32(payload, 6).toInt() else null
 
+    /** 0x33 payload: the ring's timestamp (u32 at offset 0, epoch seconds as set by 0x01). 0 = none. */
+    fun tapTime(payload: ByteArray): Long = if (payload.size >= 10) u32(payload, 0) else 0L
+
     /** 0x3B payload: count before a hand reset. GUESS: same layout as 0x33, else a bare u32. */
     fun resetCount(payload: ByteArray): Int? = when {
         payload.size >= 10 -> u32(payload, 6).toInt()

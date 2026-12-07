@@ -103,7 +103,9 @@ The ring keeps its own running count; writing `0x39` never resets it. The app sa
   - **A jump of more than 100,000**: a misread. Ignored, the saved count stays.
 - `0x3B`/`0x3C` reset frames never move the saved count, unless a `0x3B` comes live and matches the last count.
 - Every connect logs `CONNECT lastRingCount=<x> …` and every reading logs `lastRingCount=<x> ringNow=<y> delta=<y-x> credited=<n> (reason)`.
-- `0x39` is written with `currentCount` = the ring's own saved count (never the app's count) and `target` = that count + what is left of the zikr, vibration byte 0. So even if the ring adopts the written count, its number does not change.
+- The ring ADOPTS the `currentCount` of a `0x39` write. So `0x39` is written only with the ring's latest real reading in this connection as `currentCount` (never the app's count, never the saved count) and `target` = that reading + what is left of the zikr, vibration byte 0. With no reading yet in this connection, nothing is written. Every write is logged: `0x39 SENT currentCount=… target=… zikr=… vib=0`.
+- At connect, if every settled reading is lower than the saved count (and it was not a fast replay), the ring was reset by hand while away: the highest reading becomes the new `lastRingCount` and is credited.
+- `0x3B`/`0x3C` arriving within 3 s after our own `0x39` are the ring's reply, not a hand reset, and are ignored.
 - Choosing the same ring again in Settings (also after "Forget ring") keeps the saved count. Only a different ring starts from "unknown".
 - Manual edits (+1 / −1 / set / reset) change only the app's count, never `lastRingCount`.
 - **Catch-up**: the first ring count after a (re)connect, or any jump of more than 3, is credited silently. Home shows "Offline: 100 Durood, 200 Alhamdulillah credited", and one notification appears if the app is in the background. The ring then gets the current zikr's task (`0x39`, vibration byte 0).

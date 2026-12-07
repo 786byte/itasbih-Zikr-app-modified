@@ -22,7 +22,7 @@ class ZikrLogicTest {
         assertEquals(listOf(1L, 2L), out.completed)
         assertEquals(2, ZikrLogic.activeIndex(plan, out.state))
         assertTrue(out.state.needRingWrite)
-        assertEquals(RingTask(3, 2300, 3000), ZikrLogic.ringTask(plan, out.state)) // ring count 2300, 700 left
+        assertEquals(RingTask(3, 2300, 3000), ZikrLogic.ringTask(plan, out.state, out.state.lastRingCount)) // ring count 2300, 700 left
         assertFalse(out.finishedNow)
     }
 
@@ -38,8 +38,8 @@ class ZikrLogicTest {
         val out = ZikrLogic.onRingCount(plan, fresh, 1000)
         assertEquals(listOf(1000, 0, 0), counts(out.state))
         assertEquals(listOf(1L), out.completed)
-        assertEquals(RingTask(2, 1000, 2000), ZikrLogic.ringTask(plan, out.state))
-        val written = ZikrLogic.afterRingWrite(out.state, ZikrLogic.ringTask(plan, out.state)!!)
+        assertEquals(RingTask(2, 1000, 2000), ZikrLogic.ringTask(plan, out.state, out.state.lastRingCount))
+        val written = ZikrLogic.afterRingWrite(plan, out.state, ZikrLogic.ringTask(plan, out.state, out.state.lastRingCount)!!)
         assertEquals(1000, written.lastRingCount) // a 0x39 write never moves lastRingCount
         assertFalse(written.needRingWrite)
         // the ring keeps its own count: next tap 1001 is the first of zikr 2
@@ -49,7 +49,7 @@ class ZikrLogicTest {
 
     @Test fun ringKeepsCountingAfterWrite() {
         val out = ZikrLogic.onRingCount(plan, fresh, 1000)
-        val written = ZikrLogic.afterRingWrite(out.state, ZikrLogic.ringTask(plan, out.state)!!)
+        val written = ZikrLogic.afterRingWrite(plan, out.state, ZikrLogic.ringTask(plan, out.state, out.state.lastRingCount)!!)
         var n = ZikrLogic.onRingCount(plan, written, 1001)
         for (c in 1002..1005) n = ZikrLogic.onRingCount(plan, n.state, c)
         // switching zikr did not credit the old 1000 again
@@ -58,7 +58,7 @@ class ZikrLogicTest {
 
     @Test fun writtenRemainderNeverChangesTheBase() {
         val out = ZikrLogic.onRingCount(plan, fresh, 2300)
-        val written = ZikrLogic.afterRingWrite(out.state, ZikrLogic.ringTask(plan, out.state)!!)
+        val written = ZikrLogic.afterRingWrite(plan, out.state, ZikrLogic.ringTask(plan, out.state, out.state.lastRingCount)!!)
         assertEquals(2300, written.lastRingCount)
         val next = ZikrLogic.onRingCount(plan, written, 2301)
         assertEquals(listOf(1000, 1000, 301), counts(next.state))
@@ -161,7 +161,7 @@ class ZikrLogicTest {
         assertEquals(listOf(0, 0, 0), counts(r))
         assertEquals(0, ZikrLogic.activeIndex(plan, r))
         assertTrue(r.needRingWrite)
-        assertEquals(RingTask(1, 400, 1400), ZikrLogic.ringTask(plan, r))
+        assertEquals(RingTask(1, 400, 1400), ZikrLogic.ringTask(plan, r, r.lastRingCount))
         // ring not reachable at midnight: kept counting 400 -> 520 after midnight, only 120 are today's
         val out = ZikrLogic.onRingCount(plan, r, 520)
         assertEquals(listOf(120, 0, 0), counts(out.state))
@@ -174,7 +174,7 @@ class ZikrLogicTest {
     }
 
     @Test fun planEditNeedsRingWrite() {
-        val s = ZikrLogic.afterRingWrite(fresh, RingTask(1, 0, 1000))
+        val s = ZikrLogic.afterRingWrite(plan, fresh, RingTask(1, 0, 1000))
         assertFalse(ZikrLogic.planChanged(plan, s).needRingWrite)
         val edited = listOf(PlanItem(1, "A", 500)) + plan.drop(1)
         assertTrue(ZikrLogic.planChanged(edited, s).needRingWrite)
@@ -202,7 +202,7 @@ class ZikrLogicTest {
     }
 
     @Test fun manualSetToTargetSwitchesZikr() {
-        val s = ZikrLogic.afterRingWrite(fresh, RingTask(1, 0, 1000))
+        val s = ZikrLogic.afterRingWrite(plan, fresh, RingTask(1, 0, 1000))
         val n = ZikrLogic.setCount(plan, s, 1, 1000)
         assertEquals(1, ZikrLogic.activeIndex(plan, n))
         assertTrue(n.needRingWrite)

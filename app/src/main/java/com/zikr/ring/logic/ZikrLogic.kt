@@ -167,7 +167,7 @@ object ZikrLogic {
     fun applyRing(plan: List<PlanItem>, s: DayState, r: Reading, credit: Int = r.credit, now: Long = 0, ts: Long = 0): Outcome {
         val base = if (r.moved || r.kind == Kind.Same) {
             s.copy(lastRingCount = r.base, lastRingTime = now, lastRingTs = maxOf(ts, s.lastRingTs), pendingLow = -1,
-                lastRingZikr = ringTask(plan, s)?.zikrId ?: s.lastRingZikr)
+                lastRingZikr = plan.getOrNull(activeIndex(plan, s))?.id ?: s.lastRingZikr)
         } else s.copy(pendingLow = r.pendingLow)
         if (!r.moved) return Outcome(base, 0, emptyList(), emptyList(), false, ignored = r.kind == Kind.TooBig, wentDown = r.kind == Kind.LowPending)
         val out = addCounts(plan, base, credit.coerceAtLeast(0))
@@ -207,27 +207,30 @@ object ZikrLogic {
             lastRingZikr = s.lastRingZikr, lastRingTs = s.lastRingTs, pendingLow = s.pendingLow)
 
     /**
-     * What to write to the ring (0x39). currentCount is the ring's OWN saved count (never the app's zikr count),
-     * so the ring's number does not change even if the ring adopts it; target = that count + what is left of
-     * the active zikr. Null when the ring's count is not known yet.
+     * What to write to the ring (0x39). currentCount is [ringNow], the ring's latest REAL reading in this
+     * connection (never the app's count, never the saved count): the ring adopts this number, so writing
+     * anything else changes the ring's count. target = ringNow + what is left of the active zikr.
      */
-    fun ringTask(plan: List<PlanItem>, s: DayState): RingTask? {
-        if (plan.isEmpty() || s.lastRingCount < 0) return null
+    fun ringTask(plan: List<PlanItem>, s: DayState, ringNow: Int): RingTask? {
+        if (plan.isEmpty() || ringNow < 0) return null
         val i = activeIndex(plan, s)
-        val ring = s.lastRingCount
-        if (i == -1) return plan.last().let { RingTask(it.id, ring, ring) }
+        if (i == -1) return plan.last().let { RingTask(it.id, ringNow, ringNow) }
         val item = plan[i]
-        return RingTask(item.id, ring, ring + (item.target - s.countOf(item.id)).coerceAtLeast(0))
+        return RingTask(item.id, ringNow, ringNow + (item.target - s.countOf(item.id)).coerceAtLeast(0))
     }
 
-    /** lastRingCount is NOT changed: the ring keeps its own running count. */
-    fun afterRingWrite(s: DayState, t: RingTask): DayState =
-        s.copy(needRingWrite = false, ringZikrId = t.zikrId, ringTarget = t.target)
+    /** The zikr the ring should be set up for (the active one, or the last when all are done) and its daily target. */
+    private fun ringZikr(plan: List<PlanItem>, s: DayState): PlanItem? =
+        plan.getOrNull(activeIndex(plan, s)) ?: plan.lastOrNull()
 
-    /** After a plan edit: does the ring need a new task? */
+    /** lastRingCount is NOT changed by a write. Remembers which zikr (and daily target) the ring is set up for. */
+    fun afterRingWrite(plan: List<PlanItem>, s: DayState, t: RingTask): DayState =
+        s.copy(needRingWrite = false, ringZikrId = t.zikrId, ringTarget = plan.firstOrNull { it.id == t.zikrId }?.target ?: 0)
+
+    /** After a plan edit or a count change: the ring needs a new task only when the active zikr (or its target) changed. */
     fun planChanged(plan: List<PlanItem>, s: DayState): DayState {
-        val t = ringTask(plan, s) ?: return s
-        return if (t.zikrId != s.ringZikrId || t.target != s.ringTarget) s.copy(needRingWrite = true) else s // ringTarget = ring count at its target
+        val z = ringZikr(plan, s) ?: return s
+        return if (z.id != s.ringZikrId || z.target != s.ringTarget) s.copy(needRingWrite = true) else s
     }
 
     // ---- storage helpers ----

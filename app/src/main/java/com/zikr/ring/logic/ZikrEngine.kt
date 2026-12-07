@@ -180,7 +180,7 @@ class ZikrEngine(
             is Effect.Task -> {
                 val t = e.task
                 if (conn.send(Cmd.TASK, Protocol.taskPayload(t.current, t.target, vib = 0))) {
-                    log.add("0x39 sent: ${core.plan.firstOrNull { it.id == t.zikrId }?.name}, currentCount=${t.current} (= ring's own count, not the app's) target=${t.target}, vib 0")
+                    log.add("0x39 SENT currentCount=${t.current} (the ring's latest reading) target=${t.target} zikr=${core.plan.firstOrNull { it.id == t.zikrId }?.name} vib=0")
                 } else core.taskFailed()
             }
             is Effect.Credited -> record(e)

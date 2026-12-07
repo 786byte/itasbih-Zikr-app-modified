@@ -197,13 +197,12 @@ class RingCoreTest {
         r.disconnect()
         r.ringCount = 0; r.tap(5) // hand reset while offline, then 5 taps
         r.connect()
-        assertEquals(400, r.count(1)) // a single lower reading is not trusted yet
-        assertEquals(400, r.core.day.lastRingCount)
-        r.tap() // 6 continues from 5: the reset is confirmed, 6 taps since the reset are credited
+        assertEquals(405, r.count(1)) // all connect readings lower: a hand reset, the 5 since the reset are credited
+        assertEquals(5, r.core.day.lastRingCount)
+        r.tap()
         assertEquals(406, r.count(1))
-        assertEquals(6, r.core.day.lastRingCount)
         val w = r.effects.filterIsInstance<Effect.Event>().last { it.kind == "warning" }
-        assertTrue(w.note, w.note.startsWith("ring count went down: 400 to 6"))
+        assertTrue(w.note, w.note.startsWith("ring count went down: 400 to 5"))
     }
 
     // ---- the reported bug: 300 synced, 84 offline, reconnect must be 384 (was 684) ----
@@ -395,5 +394,59 @@ class RingCoreTest {
         assertEquals(3L, r.core.day.playing)
         r.take(r.core.newDay("2026-12-05"))
         assertEquals(-1L, r.core.day.playing)
+    }
+
+    // ---- 5 Dec 14:46:59: saved 3300, the ring was reset by hand and reads 60 at connect ----
+
+    @Test fun handResetAwayRingReads60BaselineBecomes60AndRingIsNeverRewrittenTo3300() {
+        val big = listOf(PlanItem(1, "Astaghfirullah", 5000), PlanItem(2, "Durood", 1000))
+        val r = FakeRing(big, takesTaskCount = true, oldResetFrames = false)
+        r.connect(); r.tap(3300)
+        assertEquals(3300, r.core.day.lastRingCount)
+        r.disconnect()
+        r.ringCount = 0; r.tap(60) // long-press reset on the ring, then 60 taps away from the phone
+        r.connect()
+        assertEquals(60, r.core.day.lastRingCount) // the new baseline
+        assertEquals(3360, r.total) // 3300 before the reset + 60 since
+        assertEquals(60, r.ringCount) // the ring was not rewritten
+        r.tap() // live tap: 61
+        assertEquals(3361, r.total)
+        assertEquals(61, r.ringCount)
+        // every 0x39 after the reset carried the ring's own latest reading (60 or 61), never 3300
+        val after = r.tasks.dropWhile { it.task.current != 60 }
+        assertTrue(after.isNotEmpty())
+        assertTrue(after.all { it.task.current in 60..61 })
+        val log = r.effects.filterIsInstance<Effect.Log>().map { it.text }
+        assertTrue(log.any { it.startsWith("lastRingCount=3300 ringNow=60 delta=-3240 credited=60") })
+    }
+
+    @Test fun noTaskIsWrittenBeforeAReadingInThisConnection() {
+        val r = FakeRing(plan, replayOnConnect = false, oldResetFrames = false)
+        r.connect(); r.tap(10)
+        r.disconnect(); r.connect() // no reading yet
+        val before = r.tasks.size
+        r.take(r.core.play(3)); r.take(r.core.setLab(true)); r.take(r.core.setLab(false)); r.take(r.core.adjust(1, 99))
+        assertEquals(before, r.tasks.size) // nothing written without a reading
+        r.tap() // the first reading: now the task goes out with that reading
+        assertEquals(11, r.tasks.last().task.current)
+    }
+
+    @Test fun resetFramesRightAfterOurTaskAreTheRingsReply() {
+        val r = FakeRing(plan, oldResetFrames = false)
+        r.connect(); r.tap(99)
+        r.tap() // Durood 100: a task for Alhamdulillah is written now
+        val fx = r.core.handResetBefore(100) + r.core.handResetAfter() // the ring's reply, within 3 s
+        assertTrue(fx.all { it is Effect.Log && it.text.contains("not a hand reset") })
+        assertEquals(100, r.core.day.lastRingCount)
+        r.tap(); assertEquals(101, r.total)
+    }
+
+    @Test fun manualAdjustNeverWritesTheAppCountIntoTheRing() {
+        val r = FakeRing(plan, takesTaskCount = true)
+        r.connect(); r.tap(40)
+        r.take(r.core.adjust(1, 100)) // Durood set to 100 by hand: active zikr changes
+        assertEquals(40, r.tasks.last().task.current) // the ring's own reading, not 100
+        assertEquals(40, r.ringCount)
+        assertEquals(40, r.core.day.lastRingCount)
     }
 }

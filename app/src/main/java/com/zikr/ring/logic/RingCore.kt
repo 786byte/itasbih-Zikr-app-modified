@@ -57,8 +57,14 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
     private val window = mutableListOf<Pair<Int, Long>>() // (count, ring ts)
     private var windowFirstAt = 0L
     private var windowLastAt = 0L
+    /** A reading in this window came less than [BURST_MS] after the previous one: the ring is replaying records. */
+    private var windowBurst = false
     private var lastReadingAt = 0L
     private var pendingAt = 0L
+    private var lastTaskAt = -1_000_000L
+
+    /** The ring's latest REAL reading in this connection (null = none yet). The only number 0x39 may carry. */
+    var ringNow: Int? = null; private set
 
     /** Readings since the connect are being held. */
     val inWindow get() = windowOpen && window.isNotEmpty()
@@ -66,7 +72,8 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
     /** The held readings can be settled now (the ring is quiet, or the window is long enough). */
     fun settleDue(): Boolean {
         val now = clock()
-        return inWindow && (now - windowLastAt >= SETTLE_QUIET_MS || now - windowFirstAt >= SETTLE_MAX_MS)
+        // a replay keeps the window open until the ring is quiet; hand taps close it after SETTLE_MAX_MS at most
+        return inWindow && (now - windowLastAt >= SETTLE_QUIET_MS || (now - windowFirstAt >= SETTLE_MAX_MS && now - windowLastAt >= BURST_MS * 4))
     }
 
     fun load(plan: List<PlanItem>, day: DayState) { this.plan = plan; this.day = day }
@@ -81,8 +88,8 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
     }
 
     fun connected(): List<Effect> {
-        connected = true; synced = false
-        windowOpen = true; window.clear()
+        connected = true; synced = false; ringNow = null
+        windowOpen = true; window.clear(); windowBurst = false
         val d = day
         return listOf(Effect.Log(
             "CONNECT lastRingCount=${d.lastRingCount} (saved ${fmtTime(d.lastRingTime)}, zikr ${name(d.lastRingZikr)}, ring ts ${d.lastRingTs}) " +
@@ -90,27 +97,34 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
         ))
     }
 
-    fun disconnected() { connected = false; synced = false; windowOpen = false; window.clear() }
+    fun disconnected() { connected = false; synced = false; ringNow = null; windowOpen = false; window.clear() }
 
     /** Ends the connect window: credits only (highest reading − lastRingCount), silently. */
     fun settle(pay: PayMode? = null): List<Effect> {
         if (!windowOpen) return emptyList()
         windowOpen = false
         val held = window.toList(); window.clear()
+        val burst = windowBurst
         val last = day.lastRingCount
-        val usable = held.filter { last < 0 || it.first - last <= ZikrLogic.MAX_DELTA }
+        val nowSec = clock() / 1000
+        val usable = held.filter { (last < 0 || it.first - last <= ZikrLogic.MAX_DELTA) && !ZikrLogic.isOld(day, it.second, nowSec) }
         val fx = mutableListOf<Effect>(Effect.Log(
             "CONNECT settled: ${held.size} reading(s) ${held.map { it.first }.let { if (it.size > 6) "${it.take(3)}…${it.takeLast(3)}" else "$it" }}, lastRingCount=$last",
         ))
         val best = usable.maxByOrNull { it.first }
         if (best == null) { synced = true; return fx + writeTask() }
         if (last < 0 || best.first >= last) return fx + process(best.first, best.second, pay, first = true)
-        // every reading is below the saved count: maybe a reset while away. Not trusted until the next tap.
-        val low = usable.last()
-        day = day.copy(pendingLow = low.first); pendingAt = clock(); synced = true
-        fx += Effect.Log("lastRingCount=$last ringNow=${low.first} delta=${low.first - last} credited=0 (all connect readings lower: kept as pending, saved count kept)")
-        fx += Effect.Event("warning", "ring reported ${low.first} below the saved $last at connect; waiting for the next reading", ringCount = low.first)
-        return fx + writeTask()
+        if (burst) {
+            // a replay of old records, all below the saved count: not a reset. The next live reading decides.
+            day = day.copy(pendingLow = best.first); pendingAt = clock(); synced = true
+            ringNow = best.first
+            fx += Effect.Log("lastRingCount=$last ringNow=${best.first} delta=${best.first - last} credited=0 (a fast replay, all lower: saved count kept, pending)")
+            return fx
+        }
+        // every reading is below the saved count: the ring was reset by hand while away. The highest reading is
+        // what it counted since the reset: it becomes the new base and is credited.
+        val reset = ZikrLogic.Reading(ZikrLogic.Kind.ResetConfirmed, best.first, best.first, -1, best.first, last)
+        return fx + process(best.first, best.second, pay, first = true, forced = reset)
     }
 
     /**
@@ -127,12 +141,13 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
             val burst = now - lastReadingAt < BURST_MS
             lastReadingAt = now
             val r = ZikrLogic.read(day, count, rts, now / 1000, canConfirm = !burst)
+            if (r.kind != ZikrLogic.Kind.Stale && r.kind != ZikrLogic.Kind.TooBig) ringNow = count
             day = ZikrLogic.applyRing(plan, day, r, credit = 0, now = now, ts = rts).state
             fx += Effect.Log("LAB lastRingCount=${r.last} ringNow=$count -> saved ${day.lastRingCount} (${r.kind}, Lab readings are not credited)")
             return fx
         }
         if (windowOpen) {
-            if (window.isEmpty()) windowFirstAt = now
+            if (window.isEmpty()) windowFirstAt = now else if (now - windowLastAt < BURST_MS) windowBurst = true
             window += count to rts; windowLastAt = now; lastReadingAt = now
             if (window.size <= 3) fx += Effect.Log("CONNECT reading ringNow=$count held (lastRingCount=${day.lastRingCount})")
             return fx
@@ -140,14 +155,15 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
         return fx + process(count, rts, pay, first = !synced)
     }
 
-    private fun process(count: Int, rts: Long, pay: PayMode?, first: Boolean): List<Effect> {
+    private fun process(count: Int, rts: Long, pay: PayMode?, first: Boolean, forced: ZikrLogic.Reading? = null): List<Effect> {
         val now = clock()
         val fx = mutableListOf<Effect>()
         synced = true
         // a burst = readings much faster than a hand can tap: a replay, never live taps or a reset
         val burst = now - lastReadingAt < BURST_MS
         lastReadingAt = now
-        val r = ZikrLogic.read(day, count, rts, now / 1000, canConfirm = !burst && now - pendingAt >= BURST_MS)
+        val r = forced ?: ZikrLogic.read(day, count, rts, now / 1000, canConfirm = !burst && now - pendingAt >= BURST_MS)
+        if (r.kind != ZikrLogic.Kind.Stale && r.kind != ZikrLogic.Kind.TooBig) ringNow = count
         if (r.kind == ZikrLogic.Kind.LowPending) pendingAt = now
         // live = a fresh tap: not the first reading after a connect, 1..3 new, not a burst, not an old record
         val live = !first && !burst && r.kind == ZikrLogic.Kind.New && r.credit in 1..ZikrLogic.LIVE_MAX && !ZikrLogic.isOld(day, rts, now / 1000)
@@ -159,7 +175,7 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
             ZikrLogic.Kind.FirstEver -> "first reading of this ring: counts as one tap"
             ZikrLogic.Kind.Stale -> "OLD record (ring ts $rts < ${day.lastRingTs}), ignored"
             ZikrLogic.Kind.LowPending -> "lower than saved: NOT trusted yet, saved count kept"
-            ZikrLogic.Kind.ResetConfirmed -> "ring was reset (confirmed by ${day.pendingLow} then $count)"
+            ZikrLogic.Kind.ResetConfirmed -> if (forced != null) "hand reset while away: all connect readings lower, new base $count" else "ring was reset (confirmed by ${day.pendingLow} then $count)"
             ZikrLogic.Kind.TooBig -> "jump too big, misread ignored, saved count kept"
         }
         fx += Effect.Log("lastRingCount=${r.last} ringNow=$count delta=${count - r.last} credited=$credit${if (used > 0) " debt=$used" else ""} ($tag)")
@@ -206,6 +222,8 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
         const val SETTLE_MAX_MS = 10_000L
         /** Readings closer than this are a burst (a replay), not hand taps. */
         const val BURST_MS = 80L
+        /** 0x3B/0x3C this soon after our own 0x39 are the ring's reply, not a hand reset. */
+        const val TASK_REPLY_MS = 3000L
     }
 
     /** A ring timestamp is used only when it looks like a real date (2024 .. now + 1 day). */
@@ -220,6 +238,7 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
 
     /** 0x3B: count before a long-press reset. Used only when live and matching (see [ZikrLogic.onHandReset]). */
     fun handResetBefore(before: Int?): List<Effect> {
+        if (replyToOurTask()) return listOf(Effect.Log("0x3B within 3 s of our 0x39: the ring's reply, not a hand reset. Ignored"))
         resetFrameAt = clock()
         if (labMode) return listOf(Effect.Log("0x3B in Lab mode: not used"))
         val out = ZikrLogic.onHandReset(plan, day, before, live = synced && connected, now = clock())
@@ -236,9 +255,12 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
 
     /** 0x3C: after a reset. Never changes the saved count by itself. */
     fun handResetAfter(): List<Effect> {
+        if (replyToOurTask()) return listOf(Effect.Log("0x3C within 3 s of our 0x39: the ring's reply, not a hand reset. Ignored"))
         resetFrameAt = clock()
         return listOf(Effect.Log("0x3C reset frame: saved count stays ${day.lastRingCount}"))
     }
+
+    private fun replyToOurTask() = clock() - lastTaskAt < TASK_REPLY_MS
 
     /** New day: counts 0, back to zikr 1, vibration flags cleared. No vibration. */
     fun newDay(date: String): List<Effect> {
@@ -249,7 +271,7 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
 
     /** Play: switch to [zikrId] now (e.g. from Durood to Astaghfirullah half way). No count changes, no vibration. */
     fun play(zikrId: Long): List<Effect> {
-        val from = ZikrLogic.ringTask(plan, day)?.zikrId ?: plan.getOrNull(ZikrLogic.activeIndex(plan, day))?.id
+        val from = plan.getOrNull(ZikrLogic.activeIndex(plan, day))?.id
         val ns = ZikrLogic.play(plan, day, zikrId)
         if (ns == day || from == zikrId) return emptyList()
         day = ns
@@ -292,11 +314,16 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
     /** The 0x39 write did not go out: try again at the next chance. */
     fun taskFailed() { day = day.copy(needRingWrite = true) }
 
-    /** The ring gets the active zikr's task once we know its count after a connect. */
+    /**
+     * The ring gets the active zikr's task, with currentCount = the ring's latest real reading ([ringNow]).
+     * No reading in this connection yet → nothing is written (it waits for the next reading).
+     */
     private fun writeTask(): List<Effect> {
         if (!day.needRingWrite || !synced || !connected || labMode) return emptyList()
-        val t = ZikrLogic.ringTask(plan, day) ?: return emptyList()
-        day = ZikrLogic.afterRingWrite(day, t)
+        val now = ringNow ?: return emptyList()
+        val t = ZikrLogic.ringTask(plan, day, now) ?: return emptyList()
+        day = ZikrLogic.afterRingWrite(plan, day, t)
+        lastTaskAt = clock()
         return listOf(Effect.Task(t))
     }
 

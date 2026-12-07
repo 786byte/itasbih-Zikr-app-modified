@@ -51,6 +51,8 @@ class ZikrEngine(
     private val lock = Mutex()
     private val core = RingCore()
     private var jobs = emptyList<Job>()
+    /** Completes once the saved state is loaded; every action waits for it (a widget tap can start the app cold). */
+    private val loaded = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     private val _home = MutableStateFlow(HomeState())
     val home: StateFlow<HomeState> = _home
@@ -96,6 +98,7 @@ class ZikrEngine(
         log.add("Loaded: saved ring count ${day.lastRingCount}")
         ensureToday()
         publish()
+        loaded.complete(Unit)
     }
 
     /** v0.3 first run (also after an update): example to-dos, one example dua, debt starts today. */
@@ -230,8 +233,23 @@ class ZikrEngine(
     }
 
     private fun act(block: suspend () -> List<Effect>) {
-        scope.launch { lock.withLock { apply(block()); save(); publish() } }
+        scope.launch { run(block) }
     }
+
+    /** Runs an action under the lock once loaded; returns when it is saved. */
+    private suspend fun run(block: suspend () -> List<Effect>) {
+        start(); loaded.await()
+        lock.withLock { apply(block()); save(); publish() }
+    }
+
+    // ---- quick buttons (Home and the widget). Never touch lastRingCount, never vibrate ----
+
+    suspend fun quickAdd(amount: Int) = run { ensureToday(); core.quickAdd(amount) }
+    suspend fun complete() = run { ensureToday(); core.complete() }
+    suspend fun undoQuick() = run { ensureToday(); core.undoQuick() }
+
+    /** What Complete would add now (for the confirm dialog). */
+    suspend fun remaining(): Int { start(); loaded.await(); return lock.withLock { ZikrLogic.remaining(core.plan, core.day) } }
 
     // ---- actions from the UI ----
 

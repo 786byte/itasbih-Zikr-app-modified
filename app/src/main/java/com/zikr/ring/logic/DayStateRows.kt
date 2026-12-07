@@ -6,10 +6,10 @@ import com.zikr.ring.data.DayStateRow
 fun DayState.toRow() = DayStateRow(
     0, date, ZikrLogic.encodeCounts(counts), extra, lastRingCount, needRingWrite, ringZikrId, ringTarget,
     writtenCount = -1, lastRingTime = lastRingTime, vibrated = ZikrLogic.encodeIds(vibrated),
-    lastRingZikr = lastRingZikr, lastRingTs = lastRingTs, pendingLow = pendingLow, playing = playing,
+    lastRingZikr = lastRingZikr, lastRingTs = lastRingTs, pendingLow = pendingLow, playing = playing, undo = ZikrLogic.encodeCredits(undo),
 )
 
 fun DayStateRow.toState() = DayState(
     date, ZikrLogic.decodeCounts(counts), extra, lastRingCount, needRingWrite, ringZikrId, ringTarget,
-    lastRingTime, ZikrLogic.decodeIds(vibrated), lastRingZikr, lastRingTs, pendingLow, playing,
+    lastRingTime, ZikrLogic.decodeIds(vibrated), lastRingZikr, lastRingTs, pendingLow, playing, ZikrLogic.decodeCredits(undo),
 )

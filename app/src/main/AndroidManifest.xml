@@ -41,6 +41,23 @@
             </intent-filter>
         </activity>
 
+        <!-- Widget's "Complete": a small confirm dialog -->
+        <activity
+            android:name=".widget.CompleteActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <receiver android:name=".widget.SmallZikrWidgetReceiver" android:exported="true" android:label="@string/widget_small_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_small" />
+        </receiver>
+        <receiver android:name=".widget.WideZikrWidgetReceiver" android:exported="true" android:label="@string/widget_wide_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wide" />
+        </receiver>
+
         <service
             android:name=".service.RingService"
             android:exported="false"

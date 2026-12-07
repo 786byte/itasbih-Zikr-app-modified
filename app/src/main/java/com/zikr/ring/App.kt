@@ -15,6 +15,12 @@ import com.zikr.ring.logic.ZikrEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import com.zikr.ring.widget.ZikrWidgets
 
 /** Holds the single instances shared by the service and the UI. */
 class App : Application() {
@@ -51,5 +57,13 @@ class App : Application() {
         ) {
             override fun onInvalidated(tables: Set<String>) = Backup.schedule(this@App)
         })
+        // Widgets: redraw when what they show changes (a ring count, a quick add, a new day, the battery).
+        scope.launch {
+            engine.home.map { h -> Triple(h.day.counts, h.day.date, h.plan) to h.day.undo.isEmpty() }.distinctUntilChanged()
+                .collectLatest { delay(300); runCatching { ZikrWidgets.updateAll(this@App) } }
+        }
+        scope.launch {
+            conn.battery.collectLatest { b -> if (b != null && b != prefs.lastBattery) { prefs.lastBattery = b; runCatching { ZikrWidgets.updateAll(this@App) } } }
+        }
     }
 }

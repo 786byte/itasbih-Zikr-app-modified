@@ -43,6 +43,8 @@ data class DayState(
     val lastRingTs: Long = 0,
     val pendingLow: Int = -1,
     val playing: Long = -1,
+    /** What the last quick add / Complete credited, for "Undo last" (empty = nothing to undo). */
+    val undo: List<Credit> = emptyList(),
 ) {
     fun countOf(id: Long) = counts[id] ?: 0
 }
@@ -231,6 +233,42 @@ object ZikrLogic {
     fun planChanged(plan: List<PlanItem>, s: DayState): DayState {
         val z = ringZikr(plan, s) ?: return s
         return if (z.id != s.ringZikrId || z.target != s.ringTarget) s.copy(needRingWrite = true) else s
+    }
+
+    /**
+     * Quick add (+1/+10/+100 or Complete) by hand: [amount] is credited like ring counts (active zikr first, the
+     * rest flows on), but lastRingCount is never touched. The credits are kept for "Undo last".
+     */
+    fun quickAdd(plan: List<PlanItem>, s: DayState, amount: Int): Outcome {
+        val out = addCounts(plan, s, amount.coerceIn(0, MAX_DELTA))
+        val ns = out.state.copy(vibrated = out.state.vibrated + out.completed, undo = out.credits)
+        return out.copy(state = planChanged(plan, ns))
+    }
+
+    /** Remaining of the active zikr's daily target (what Complete adds); 0 when all are done. */
+    fun remaining(plan: List<PlanItem>, s: DayState): Int =
+        plan.getOrNull(activeIndex(plan, s))?.let { (it.target - s.countOf(it.id)).coerceAtLeast(0) } ?: 0
+
+    /** Takes back the last quick add exactly. */
+    fun undoQuick(plan: List<PlanItem>, s: DayState): DayState {
+        if (s.undo.isEmpty()) return s
+        val counts = s.counts.toMutableMap()
+        var extra = s.extra
+        var vib = s.vibrated
+        for (c in s.undo) {
+            if (c.zikrId == null) extra = (extra - c.amount).coerceAtLeast(0)
+            else {
+                val v = ((counts[c.zikrId] ?: 0) - c.amount).coerceAtLeast(0)
+                counts[c.zikrId] = v
+                if (v < (plan.firstOrNull { it.id == c.zikrId }?.target ?: 0)) vib = vib - c.zikrId
+            }
+        }
+        return planChanged(plan, s.copy(counts = counts, extra = extra, vibrated = vib, undo = emptyList()))
+    }
+
+    fun encodeCredits(l: List<Credit>): String = l.joinToString(",") { "${it.zikrId ?: "x"}:${it.amount}" }
+    fun decodeCredits(s: String): List<Credit> = s.split(',').filter { ':' in it }.mapNotNull {
+        val (k, v) = it.split(':'); v.toIntOrNull()?.let { a -> Credit(k.toLongOrNull(), a) }
     }
 
     // ---- storage helpers ----

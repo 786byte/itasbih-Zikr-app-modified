@@ -449,4 +449,55 @@ class RingCoreTest {
         assertEquals(40, r.ringCount)
         assertEquals(40, r.core.day.lastRingCount)
     }
+
+    // ---- quick buttons ----
+
+    @Test fun quickAdd100ThenUndo() {
+        val r = FakeRing(listOf(PlanItem(1, "Astaghfirullah", 1000), PlanItem(2, "Durood", 1000)), takesTaskCount = true)
+        r.connect(); r.tap(40)
+        r.take(r.core.quickAdd(100))
+        assertEquals(140, r.count(1))
+        val ev = r.effects.filterIsInstance<Effect.Event>().last { it.kind == "manual_add" }
+        assertEquals("+100: 40 -> 140", ev.note)
+        r.take(r.core.undoQuick())
+        assertEquals(40, r.count(1))
+        assertEquals(40, r.core.day.lastRingCount)
+        assertEquals(40, r.ringCount)
+        assertTrue(r.vibrations.isEmpty())
+        assertEquals(emptyList<Effect>(), r.core.undoQuick()) // nothing left to undo
+        r.tap(); assertEquals(41, r.count(1)) // ring counting goes on normally
+    }
+
+    @Test fun completeFillsTheTargetExactlyAndSwitchesZikr() {
+        val r = FakeRing(plan, takesTaskCount = true)
+        r.connect(); r.tap(37) // Durood 37 / 100
+        val tasks = r.tasks.size
+        r.take(r.core.complete())
+        assertEquals(100, r.count(1))
+        assertEquals(0, r.count(2))
+        assertEquals(1, ZikrLogic.activeIndex(plan, r.core.day)) // Alhamdulillah is next
+        assertEquals(tasks + 1, r.tasks.size) // the ring gets the new zikr...
+        assertEquals(RingTask(2, 37, 237), r.tasks.last().task) // ...with its own reading 37, never the app count
+        assertEquals(37, r.ringCount)
+        assertEquals(37, r.core.day.lastRingCount)
+        assertTrue(r.vibrations.isEmpty())
+        // Undo brings Durood back to 37 and the ring back to Durood
+        r.take(r.core.undoQuick())
+        assertEquals(37, r.count(1))
+        assertEquals(RingTask(1, 37, 100), r.tasks.last().task)
+        // a later live tap that reaches the target still vibrates once (round not used by the quick add)
+        r.tap(63)
+        assertEquals(1, r.vibrations.size)
+    }
+
+    @Test fun quickAddsNeverVibrateOrMoveTheSavedCount() {
+        val r = FakeRing(plan)
+        r.connect(); r.tap(10)
+        listOf(1, 10, 100, 1000).forEach { r.take(r.core.quickAdd(it)) }
+        r.take(r.core.complete()); r.take(r.core.undoQuick()); r.take(r.core.complete())
+        assertTrue(r.vibrations.isEmpty())
+        assertEquals(10, r.core.day.lastRingCount)
+        r.disconnect(); r.connect()
+        assertEquals(10, r.core.day.lastRingCount)
+    }
 }

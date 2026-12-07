@@ -50,6 +50,8 @@ data class DayStateRow(
     @ColumnInfo(defaultValue = "-1") val pendingLow: Int = -1,
     /** The zikr chosen with Play (-1 = plan order). */
     @ColumnInfo(defaultValue = "-1") val playing: Long = -1,
+    /** The last quick add, for Undo ("zikrId:amount,…", x = extra). */
+    @ColumnInfo(defaultValue = "") val undo: String = "",
 )
 
 /**
@@ -133,7 +135,7 @@ interface BackupDao {
         Zikr::class, DayStateRow::class, CountLog::class,
         PrayerDay::class, TodoItem::class, TodoCheck::class, Dua::class, DuaCheck::class, ZikrDay::class, DebtRow::class,
     ],
-    version = 6, exportSchema = false,
+    version = 7, exportSchema = false,
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): ZikrDao
@@ -142,12 +144,19 @@ abstract class AppDb : RoomDatabase() {
 
     companion object {
         fun create(ctx: Context): AppDb =
-            Room.databaseBuilder(ctx, AppDb::class.java, "zikr.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
+            Room.databaseBuilder(ctx, AppDb::class.java, "zikr.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
 
         /** v0.2: remember the count we wrote with 0x39 until a tap confirms it. Keeps plan and history. */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE day_state ADD COLUMN writtenCount INTEGER NOT NULL DEFAULT -1")
+            }
+        }
+
+        /** v0.7: undo of the last quick add. */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE day_state ADD COLUMN undo TEXT NOT NULL DEFAULT ''")
             }
         }
 

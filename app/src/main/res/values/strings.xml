@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_small_name">Zikr (small)</string>
+    <string name="widget_wide_name">Zikr (wide)</string>
+    <string name="widget_small_desc">Current zikr with +1, +10 and Complete</string>
+    <string name="widget_wide_desc">Current zikr with all quick buttons, Complete and Undo</string>
+</resources>

@@ -71,6 +71,10 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
             }
         }
 
+        SectionCard("Quick buttons", "The +N buttons on Home and the widget. They change only the app's count, never the ring.") {
+            QuickAmountsSetting(app)
+        }
+
         SectionCard("Today reminder", "A notification in the evening if today's checklist is not complete.") {
             var on by remember { mutableStateOf(app.prefs.reminderOn) }
             var minutes by remember { mutableStateOf(app.prefs.reminderMinutes) }

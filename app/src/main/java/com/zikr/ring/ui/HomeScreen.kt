@@ -122,6 +122,7 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
                         }
                         Spacer(Modifier.height(8.dp))
                         Text("${z.target - c} to go", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        QuickButtons(app, home, Modifier.padding(top = 12.dp))
                     }
                 }
             }

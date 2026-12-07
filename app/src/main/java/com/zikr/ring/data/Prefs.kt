@@ -13,6 +13,14 @@ class Prefs(ctx: Context) {
     var countRingAddress: String?
         get() = sp.getString("countRingAddress", null)
         set(v) = sp.edit().putString("countRingAddress", v).apply()
+    /** Quick button amounts on Home and the widget, e.g. "1,10,100". */
+    var quickAmounts: List<Int>
+        get() = (sp.getString("quickAmounts", null) ?: "1,10,100").split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it > 0 }.ifEmpty { listOf(1, 10, 100) }
+        set(v) = sp.edit().putString("quickAmounts", v.joinToString(",")).apply()
+    /** Last ring battery % seen (shown on the widget when the app is closed); -1 = unknown. */
+    var lastBattery: Int
+        get() = sp.getInt("lastBattery", -1)
+        set(v) = sp.edit().putInt("lastBattery", v).apply()
     var deviceName: String?
         get() = sp.getString("name", null)
         set(v) = sp.edit().putString("name", v).apply()
@@ -88,6 +96,7 @@ class Prefs(ctx: Context) {
         "vibrations" to vibrations, "brightness" to brightness, "taskVib" to taskVib,
         "reminderOn" to reminderOn, "reminderMinutes" to reminderMinutes,
         "countExtraToDebt" to countExtraToDebt, "debtStart" to debtStart, "lastClosedDay" to lastClosedDay,
+        "quickAmounts" to quickAmounts.joinToString(","),
     )
 
     fun import(m: Map<String, Any?>) {
@@ -99,5 +108,6 @@ class Prefs(ctx: Context) {
         (m["countExtraToDebt"] as? Boolean)?.let { countExtraToDebt = it }
         (m["debtStart"] as? String)?.let { debtStart = it }
         (m["lastClosedDay"] as? String)?.let { lastClosedDay = it }
+        (m["quickAmounts"] as? String)?.let { q -> quickAmounts = q.split(',').mapNotNull { it.trim().toIntOrNull() } }
     }
 }

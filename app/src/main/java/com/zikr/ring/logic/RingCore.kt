@@ -279,6 +279,42 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
         return listOf(Effect.Log("PLAY ${note.removePrefix("play: ")}"), Effect.Event("event", note, zikrId = zikrId, zikrName = name(zikrId))) + writeTask()
     }
 
+    /**
+     * Quick add by hand (+1/+10/+100 or Complete). Saved as manual_add events. Never changes lastRingCount,
+     * never vibrates; the ring gets a task (with its own latest reading) only if the active zikr changed.
+     */
+    fun quickAdd(amount: Int, label: String = "+$amount"): List<Effect> {
+        if (amount <= 0) return emptyList()
+        val before = day
+        val out = ZikrLogic.quickAdd(plan, day, amount)
+        day = out.state
+        val fx = mutableListOf<Effect>(Effect.Log("QUICK $label: ${out.credits.joinToString { "${it.amount} ${name(it.zikrId)}" }} (lastRingCount stays ${day.lastRingCount}, no vibration)"))
+        out.credits.forEach { c ->
+            val old = c.zikrId?.let { before.countOf(it) } ?: before.extra
+            fx += Effect.Event("manual_add", "$label: $old -> ${old + c.amount}", ringCount = day.lastRingCount, zikrId = c.zikrId, zikrName = c.zikrId?.let { name(it) } ?: "(extra)", amount = c.amount)
+        }
+        if (out.completed.isNotEmpty()) fx += Effect.Log("Target reached by hand: ${out.completed.joinToString { name(it) }} (no vibration)")
+        return fx + writeTask()
+    }
+
+    /** Complete: adds exactly what is left of the active zikr's daily target, so the next zikr starts. */
+    fun complete(): List<Effect> = quickAdd(ZikrLogic.remaining(plan, day), "Complete")
+
+    /** Undo last quick add / Complete. */
+    fun undoQuick(): List<Effect> {
+        val undo = day.undo
+        if (undo.isEmpty()) return emptyList()
+        val before = day
+        day = ZikrLogic.undoQuick(plan, day)
+        val fx = mutableListOf<Effect>(Effect.Log("UNDO quick add: ${undo.joinToString { "-${it.amount} ${name(it.zikrId)}" }}"))
+        undo.forEach { c ->
+            val old = c.zikrId?.let { before.countOf(it) } ?: before.extra
+            val new = c.zikrId?.let { day.countOf(it) } ?: day.extra
+            fx += Effect.Event("manual_add", "undo: $old -> $new", ringCount = day.lastRingCount, zikrId = c.zikrId, zikrName = c.zikrId?.let { name(it) } ?: "(extra)", amount = new - old)
+        }
+        return fx + writeTask()
+    }
+
     /** Manual edit of today's count. Never changes lastRingCount, never vibrates. */
     fun adjust(zikrId: Long, value: Int): List<Effect> {
         val old = day.countOf(zikrId)

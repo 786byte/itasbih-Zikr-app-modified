@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zikr.ring.App
+import com.zikr.ring.data.FreshStart
 import com.zikr.ring.BuildConfig
 import com.zikr.ring.ble.FoundDevice
 import com.zikr.ring.ble.Protocol
@@ -60,6 +61,9 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
     var bright by remember { mutableStateOf(app.prefs.brightness.coerceAtLeast(20).toFloat()) }
     var brightResult by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmFresh by remember { mutableStateOf(false) }
+    var freshResult by remember { mutableStateOf<String?>(null) }
+    var freshFile by remember { mutableStateOf<String?>(null) }
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
         ScreenHeader("Settings") { StatusPill(conn, null) }
@@ -182,6 +186,12 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
             }
         }
 
+        SectionCard("Start fresh from today", "Deletes all history and counts everything from today. A backup file is saved first.") {
+            OutlinedButton(onClick = { confirmFresh = true }) { Text("Start fresh from today") }
+            freshResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            freshFile?.let { name -> TextButton(onClick = { shareBackupFile(app, name) }) { Text("Share that backup file") } }
+        }
+
         SectionCard("About") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Zikr Ring", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -199,4 +209,45 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
         confirmButton = { TextButton(onClick = { app.engine.resetToday(); confirmReset = false }) { Text("Reset") } },
         dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
     )
+
+    if (confirmFresh) AlertDialog(
+        onDismissRequest = { confirmFresh = false },
+        title = { Text("Start fresh from today?") },
+        text = {
+            Text(
+                "A backup file is saved first. Then ALL history is deleted: counts, the count log, debt, prayers, to-do and dua ticks and daily totals.\n\n" +
+                    "Kept: your zikr list and targets, settings, to-do item names and saved duas.\n\n" +
+                    (app.engine.ringNow?.let { "The ring reads $it now: that becomes the starting point, so old ring numbers are never counted." }
+                        ?: "The ring is not connected: its next reading becomes the starting point, so old ring numbers are never counted.") +
+                    " Nothing is written to the ring."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmFresh = false
+                freshResult = "Working…"
+                scope.launch {
+                    freshResult = runCatching { FreshStart.run(app) }.fold(
+                        { freshFile = it; "Done. Backup saved first: $it (also to your backup location, if chosen). Everything counts from today." },
+                        { "Not done: ${it.message}. Nothing was deleted." },
+                    )
+                }
+            }) { Text("Start fresh") }
+        },
+        dismissButton = { TextButton(onClick = { confirmFresh = false }) { Text("Cancel") } },
+    )
+}
+
+/** Shares a file from the app's backup folder (copied to files/logs/, which the FileProvider serves). */
+private fun shareBackupFile(app: App, name: String) {
+    val src = java.io.File(com.zikr.ring.data.Backup.localDir(app), name)
+    val dst = java.io.File(java.io.File(app.filesDir, "logs").apply { mkdirs() }, name)
+    src.copyTo(dst, overwrite = true)
+    val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", dst)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "application/json"
+        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    app.startActivity(android.content.Intent.createChooser(send, "Save the backup").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
 }

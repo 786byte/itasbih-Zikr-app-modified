@@ -224,6 +224,20 @@ class ZikrEngine(
     /** What Complete would add now (for the confirm dialog). */
     suspend fun remaining(): Int { start(); loaded.await(); return lock.withLock { ZikrLogic.remaining(core.plan, core.day) } }
 
+    /** The ring's latest real reading in this connection (null = none yet). */
+    val ringNow: Int? get() = core.ringNow
+
+    /** Fresh start: [wipe] deletes the history, then the ring's current reading becomes the baseline. */
+    suspend fun freshStart(wipe: suspend () -> Unit) {
+        start(); loaded.await()
+        lock.withLock {
+            wipe()
+            _payMode.value = -1
+            apply(core.freshStart(today()))
+            save(); publish()
+        }
+    }
+
     // ---- actions from the UI ----
 
     fun setLabMode(on: Boolean) = act {

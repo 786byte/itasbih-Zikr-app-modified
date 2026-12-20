@@ -1,6 +1,8 @@
 package com.zikr.ring.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,39 +15,38 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zikr.ring.App
 import com.zikr.ring.ble.ConnState
+import com.zikr.ring.logic.DHAKA
 import com.zikr.ring.logic.PlanItem
 import com.zikr.ring.logic.ZikrLogic
+import java.time.LocalDate
 
 @Composable
 fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan: () -> Unit, openLab: () -> Unit = {}) {
@@ -56,116 +57,152 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
     val day = home.day
     val active = ZikrLogic.activeIndex(plan, day)
     val cs = MaterialTheme.colorScheme
+    val orn = LocalOrnament.current
     val payMode by app.engine.payMode.collectAsStateWithLifecycle()
     val ctl = rememberSetController()
 
-    Box(modifier.background(Brush.verticalGradient(0f to cs.primaryContainer.copy(alpha = 0.55f), 0.45f to cs.background))) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
-            ScreenHeader("Zikr Ring") {
-                Column(horizontalAlignment = Alignment.End) {
-                    StatusPill(conn, null)
-                    TextButton(onClick = openLab) { Text("Lab / log") }
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
+        ScreenHeader("Zikr Ring") {
+            Column(horizontalAlignment = Alignment.End) {
+                StatusPill(conn, battery)
+                TextButton(onClick = openLab) { Text("Lab / log") }
+            }
+        }
+        HijriDate(runCatching { LocalDate.parse(day.date) }.getOrElse { LocalDate.now(DHAKA) }, Modifier.padding(bottom = 10.dp))
+
+        battery?.takeIf { it <= 25 }?.let { SectionCard("Low battery", "Ring battery $it%: the ring vibration may stop. Charge the ring.") {} }
+        plan.firstOrNull { it.id == payMode }?.let { z ->
+            SectionCard("Paying debt", "Ring counts now pay the debt of ${z.name}. Turn it off in the Debt tab.") {}
+        }
+        if (requestBt != null) SectionCard("Bluetooth permission needed", "Today, Debt and Analysis work without it. The ring needs it.") {
+            Button(onClick = requestBt) { Text("Allow Bluetooth") }
+            Text("If Android does not ask again, allow it in system Settings > Apps > Zikr Ring.", style = MaterialTheme.typography.bodySmall)
+        }
+        if (conn == ConnState.Ready && !home.synced) {
+            Pill("Tap the ring once to sync its count", dot = Palette.Warn, modifier = Modifier.align(Alignment.CenterHorizontally))
+        }
+
+        // The current zikr, under a mihrab arch
+        MihrabCard {
+            when {
+                plan.isEmpty() -> {
+                    Text("Add a zikr in Plan", style = MaterialTheme.typography.titleLarge, color = orn.onArch)
+                    FilledTonalButton(onClick = openPlan, modifier = Modifier.padding(top = 12.dp)) { Text("Edit plan") }
                 }
-            }
-            HijriDate(runCatching { java.time.LocalDate.parse(day.date) }.getOrElse { java.time.LocalDate.now(com.zikr.ring.logic.DHAKA) }, Modifier.padding(bottom = 8.dp))
-            battery?.let { b ->
-                val low = b <= 25
-                Pill("Ring battery $b%", dot = if (low) Palette.Bad else Palette.Ok)
-                if (low) SectionCard("Low battery", "Low battery: the ring vibration may stop. Charge the ring.") {}
-            }
-            plan.firstOrNull { it.id == payMode }?.let { z ->
-                SectionCard("Paying debt", "Ring counts now pay the debt of ${z.name}. Turn it off in the Debt tab.") {}
-            }
-
-            if (requestBt != null) SectionCard("Bluetooth permission needed", "Today, Debt and Analysis work without it. The ring needs it.") {
-                Button(onClick = requestBt) { Text("Allow Bluetooth") }
-                Text("If Android does not ask again, allow it in system Settings > Apps > Zikr Ring.", style = MaterialTheme.typography.bodySmall)
-            }
-            if (conn == ConnState.Ready && !home.synced) {
-                Pill("Tap the ring once to sync its count", dot = Palette.Warn, modifier = Modifier.align(Alignment.CenterHorizontally))
-            }
-
-            // Hero: the zikr I am on now
-            Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                when {
-                    plan.isEmpty() -> {
-                        ProgressRing(0f, 260.dp) { Text("Add a zikr\nin Plan", textAlign = TextAlign.Center) }
-                    }
-                    active == -1 -> {
-                        Text("All done for today", style = MaterialTheme.typography.titleLarge, color = cs.secondary)
-                        Text("Alhamdulillah", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                        Spacer(Modifier.height(12.dp))
-                        ProgressRing(1f, 260.dp, done = true) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("${plan.sumOf { it.target }}", style = CountStyle, color = cs.secondary)
-                                Text(if (day.extra > 0) "+${day.extra} extra" else "total", color = cs.onSurfaceVariant)
-                            }
+                active == -1 -> {
+                    Text("الْحَمْدُ لِلَّٰهِ", style = ArabicStyle.copy(fontSize = 36.sp), color = orn.gold)
+                    Text("All done for today", style = MaterialTheme.typography.titleMedium, color = orn.onArch)
+                    Spacer(Modifier.height(12.dp))
+                    BeadRing(1f, 250.dp, orn.gold, orn.beadOff, orn.goldSoft, done = true) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            AnimatedCount(plan.sumOf { day.countOf(it.id) } + day.extra, CountStyle, orn.gold)
+                            Text(if (day.extra > 0) "+${day.extra} extra" else "today", color = orn.onArchSoft)
                         }
                     }
-                    else -> {
-                        val z = plan[active]
-                        val c = day.countOf(z.id)
-                        Text(
-                            if (day.playing == z.id) "▶ PLAYING · ZIKR ${active + 1} OF ${plan.size}" else "ZIKR ${active + 1} OF ${plan.size}",
-                            style = MaterialTheme.typography.labelSmall, color = cs.primary,
-                        )
-                        Text(z.name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
-                        Spacer(Modifier.height(12.dp))
-                        ProgressRing(c.toFloat() / z.target, 260.dp) {
-                            Column(Modifier.clickable { ctl.typing = z }, horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("$c", style = CountStyle, color = cs.primary)
-                                Text("of ${z.target}", style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant)
-                            }
+                }
+                else -> {
+                    val z = plan[active]
+                    val c = day.countOf(z.id)
+                    Text(
+                        (if (day.playing == z.id) "▶ PLAYING · " else "") + "ZIKR ${active + 1} OF ${plan.size}",
+                        style = MaterialTheme.typography.labelSmall, color = orn.gold,
+                    )
+                    val ar = z.arabicText
+                    if (ar.isNotEmpty()) Text(ar, style = ArabicStyle, color = orn.onArch, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
+                    Text(z.name, style = MaterialTheme.typography.bodyMedium, color = orn.onArchSoft, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(10.dp))
+                    BeadRing(c.toFloat() / z.target, 250.dp, orn.gold, orn.beadOff, orn.goldSoft, done = c >= z.target) {
+                        Column(Modifier.clip(MaterialTheme.shapes.large).clickable { ctl.typing = z }.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            AnimatedCount(c, CountStyle, orn.onArch)
+                            Text("of ${z.target}", style = MaterialTheme.typography.titleMedium, color = orn.onArchSoft)
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text("${z.target - c} to go", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                        SetButtons(z, c, ctl, Modifier.padding(top = 12.dp))
                     }
+                    Text("${(z.target - c).coerceAtLeast(0)} to go · tap the number to type", style = MaterialTheme.typography.labelMedium, color = orn.onArchSoft)
+                    Spacer(Modifier.height(10.dp))
+                    ArchButtons(z, c, ctl)
                 }
             }
+        }
+        UndoBar(app, ctl, Modifier.padding(vertical = 6.dp))
 
-            UndoBar(app, ctl, Modifier.padding(vertical = 4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                Text("TODAY'S PLAN", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
-                TextButton(onClick = openPlan) { Text("Edit plan") }
-            }
-            ReorderColumn(plan, key = { it.id }, onMoved = { l -> app.engine.reorder(l.map { it.id }) }) { z, i, drag ->
-                val c = day.countOf(z.id)
-                val done = c >= z.target
-                val isActive = z.id == plan.getOrNull(active)?.id
-                Card(
-                    onClick = { if (!drag.justDragged()) ctl.typing = z },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = if (isActive) cs.primaryContainer.copy(alpha = 0.45f).compositeOver(cs.surface) else cs.surfaceContainerLow),
-                    elevation = CardDefaults.cardElevation(defaultElevation = if (isActive) 2.dp else 0.dp),
-                ) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
+            StarMark(orn.gold, 10.dp)
+            Spacer(Modifier.size(8.dp))
+            Text("TODAY'S PLAN", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
+            TextButton(onClick = openPlan) { Text("Edit plan") }
+        }
+        ReorderColumn(plan, key = { it.id }, onMoved = { l -> app.engine.reorder(l.map { it.id }) }) { z, i, drag ->
+            val c = day.countOf(z.id)
+            val done = c >= z.target
+            val isActive = z.id == plan.getOrNull(active)?.id
+            Card(
+                onClick = { if (!drag.justDragged()) ctl.typing = z },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = if (isActive) cs.primaryContainer.copy(alpha = 0.5f) else cs.surfaceContainerLow),
+                border = BorderStroke(1.dp, if (isActive) orn.gold else orn.goldSoft),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         StepBadge(i + 1, isActive, done)
                         Spacer(Modifier.size(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(z.name, Modifier.weight(1f), fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal)
-                                Text("$c / ${z.target}", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Bar(if (z.target > 0) c.toFloat() / z.target else 1f, if (done) cs.secondary else cs.primary)
-                            SetButtons(z, c, ctl, Modifier.padding(top = 8.dp))
+                            Text(z.name, fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal)
+                            if (z.arabicText.isNotEmpty()) Text(z.arabicText, style = ArabicStyle.copy(fontSize = 19.sp, lineHeight = 32.sp), color = cs.onSurfaceVariant)
                         }
-                        if (!done && !isActive) IconButton(onClick = { app.engine.play(z.id) }, modifier = Modifier.padding(start = 4.dp)) {
-                            Icon(Icons.Filled.PlayArrow, "Recite ${z.name} now", tint = cs.primary)
-                        }
-                        DragHandle(Modifier.padding(start = if (!done && !isActive) 0.dp else 10.dp))
+                        AnimatedCount(c, MaterialTheme.typography.titleLarge, if (done) orn.gold else cs.primary)
+                        Text(" / ${z.target}", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Bar(if (z.target > 0) c.toFloat() / z.target else 1f, if (done) orn.gold else cs.primary)
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SetButtons(z, c, ctl, Modifier.weight(1f))
+                        if (!done && !isActive) IconButton(onClick = { app.engine.play(z.id) }) { Icon(Icons.Filled.PlayArrow, "Recite ${z.name} now", tint = cs.primary) }
+                        DragHandle()
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.Center) {
-                Text(
-                    "▶ = recite that zikr now · Tap a count to type a number · Long-press to reorder · Resets at midnight (Asia/Dhaka) · $APP_VERSION",
-                    style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
-                )
-            }
         }
+        Text(
+            "▶ = recite that zikr now · Long-press ≡ to reorder · The day changes at midnight (Asia/Dhaka) · $APP_VERSION",
+            style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+        )
     }
     SetDialogs(app, ctl) { day.countOf(it) }
+}
+
+/** The mihrab-arch card: emerald (light) or midnight blue (dark) with a thin gold outline. */
+@Composable
+private fun MihrabCard(content: @Composable () -> Unit) {
+    val orn = LocalOrnament.current
+    val shape = MihrabShape(64.dp)
+    Box(
+        Modifier.fillMaxWidth().padding(top = 4.dp)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(orn.archTop, orn.archBottom)))
+            .islamicPattern(orn.gold.copy(alpha = 0.10f), 48.dp)
+            .border(1.5.dp, orn.gold.copy(alpha = 0.8f), shape)
+            .padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 20.dp),
+    ) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { content() }
+    }
+}
+
+/** Set 0 / Set complete on the dark arch. */
+@Composable
+private fun ArchButtons(z: PlanItem, count: Int, ctl: SetController) {
+    val orn = LocalOrnament.current
+    val haptic = LocalHapticFeedback.current
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(
+            enabled = count > 0, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); ctl.confirm = SetKind.Zero to z },
+            border = BorderStroke(1.dp, orn.gold.copy(alpha = if (count > 0) 0.9f else 0.3f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = orn.onArch, disabledContentColor = orn.onArchSoft.copy(alpha = 0.4f)),
+        ) { Text("Set 0") }
+        Button(
+            enabled = count < z.target, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); ctl.confirm = SetKind.Complete to z },
+            colors = ButtonDefaults.buttonColors(containerColor = orn.gold, contentColor = Palette.EmeraldDeep),
+        ) { Text("Set complete") }
+    }
 }

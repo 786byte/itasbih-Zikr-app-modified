@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -102,7 +103,10 @@ private fun Root(app: App, startTab: androidx.compose.runtime.MutableState<Tab?>
     LaunchedEffect(startTab.value) { startTab.value?.let { tab = it; sub = null; startTab.value = null } }
     BackHandler(enabled = sub != null) { sub = null }
 
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
+    Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        modifier = Modifier.background(MaterialTheme.colorScheme.background).islamicPattern(LocalOrnament.current.pattern),
+        bottomBar = {
         NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
             Tab.entries.forEach { t ->
                 NavigationBarItem(selected = tab == t && sub == null, onClick = { tab = t; sub = null }, icon = { Icon(t.icon, null) }, label = { Text(t.label) })

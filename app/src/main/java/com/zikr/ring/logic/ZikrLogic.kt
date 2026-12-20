@@ -10,7 +10,10 @@ val DHAKA: ZoneId = ZoneId.of("Asia/Dhaka")
 
 fun today(now: Instant = Instant.now()): String = LocalDate.ofInstant(now, DHAKA).toString()
 
-data class PlanItem(val id: Long, val name: String, val target: Int)
+data class PlanItem(val id: Long, val name: String, val target: Int, val arabic: String = "") {
+    /** Arabic script: what the user typed, else the built-in text for a known name, else "". */
+    val arabicText: String get() = arabic.ifBlank { ArabicNames.guess(name) }
+}
 
 /**
  * Today's state. Saved in Room after every change, so it survives disconnects, app kills and reboots.

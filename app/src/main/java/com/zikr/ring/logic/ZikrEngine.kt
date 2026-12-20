@@ -87,7 +87,7 @@ class ZikrEngine(
             AppDb.DEFAULT_PLAN.forEachIndexed { i, (n, t) -> dao.insert(Zikr(name = n, target = t, position = i)) }
         }
         seedOnce()
-        val plan = dao.plan().map { PlanItem(it.id, it.name, it.target) }
+        val plan = dao.plan().map { PlanItem(it.id, it.name, it.target, it.arabic) }
         val day = dao.dayState()?.toState() ?: DayState(date = today())
         core.load(plan, day)
         log.add("Loaded: saved ring count ${day.lastRingCount}")
@@ -111,7 +111,7 @@ class ZikrEngine(
     }
 
     private suspend fun onPlan(list: List<Zikr>) = lock.withLock {
-        apply(core.setPlan(list.map { PlanItem(it.id, it.name, it.target) }))
+        apply(core.setPlan(list.map { PlanItem(it.id, it.name, it.target, it.arabic) }))
         save(); publish()
     }
 

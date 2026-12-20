@@ -79,6 +79,7 @@ fun PlanScreen(app: App, modifier: Modifier) {
     editing?.let { z ->
         var name by remember(z) { mutableStateOf(z.name) }
         var target by remember(z) { mutableStateOf(z.target.toString()) }
+        var arabic by remember(z) { mutableStateOf(z.arabic) }
         val t = target.toIntOrNull()
         val valid = name.isNotBlank() && t != null && t in 1..1_000_000
         AlertDialog(
@@ -92,11 +93,18 @@ fun PlanScreen(app: App, modifier: Modifier) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.padding(top = 8.dp),
                     )
+                    OutlinedTextField(
+                        arabic, { arabic = it.take(200) }, label = { Text("Arabic (optional)") },
+                        placeholder = { Text(com.zikr.ring.logic.ArabicNames.guess(name).ifEmpty { "سُبْحَانَ ٱللَّٰهِ" }, style = ArabicStyle.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize)) },
+                        textStyle = ArabicStyle.copy(fontSize = MaterialTheme.typography.titleLarge.fontSize, color = MaterialTheme.colorScheme.onSurface),
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    Text("Empty = the built-in Arabic for a known name.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {
                 TextButton(enabled = valid, onClick = {
-                    val nz = z.copy(name = name.trim(), target = t!!)
+                    val nz = z.copy(name = name.trim(), target = t!!, arabic = arabic.trim())
                     scope.launch { if (nz.id == 0L) dao.insert(nz) else dao.update(nz) }
                     editing = null
                 }) { Text("Save") }

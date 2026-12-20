@@ -45,7 +45,7 @@ data class WidgetData(val zikrId: Long, val name: String?, val count: Int, val t
 
 private suspend fun load(ctx: Context): WidgetData {
     val app = ctx.applicationContext as App
-    val plan = app.db.dao().plan().map { PlanItem(it.id, it.name, it.target) }
+    val plan = app.db.dao().plan().map { PlanItem(it.id, it.name, it.target, it.arabic) }
     val saved = app.db.dao().dayState()?.toState()
     val day = if (saved == null || saved.date != today()) DayState(date = today()) else saved // a new day starts at 0
     val z = plan.getOrNull(ZikrLogic.activeIndex(plan, day)) ?: plan.lastOrNull()

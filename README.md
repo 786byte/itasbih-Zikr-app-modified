@@ -65,6 +65,11 @@ Tabs at the bottom: **Home | Today | Debt | Analysis | Settings**.
   4. `0x39` with taskId 7 (the original app's), for comparison.
 - The app version is shown on every screen header and in **Settings → About**.
 
+## Look
+
+Calm Islamic design: emerald green and warm gold on cream (light), midnight blue and gold (dark), with a very faint eight-point-star pattern drawn in vector. The current zikr sits under a mihrab arch, its Arabic text in Amiri (Naskh) with the transliteration below, and progress is a ring of 33 tasbih beads that light up in gold around the count. Titles use Reem Kufi; body text uses Hind Siliguri, so Bangla shows properly. Quiet animations only (the next bead glows, the number slides, a gentle gold pulse when a zikr is complete), light haptics, no sounds.
+Each zikr can have its Arabic text (Plan → edit → Arabic); common zikr are filled in automatically. Fonts are bundled (SIL Open Font License, `app/src/main/assets/licenses`); nothing is downloaded.
+
 ## Debt (Qaza) rules
 
 - At midnight (or the next time the app runs, if the phone was off), each zikr's shortfall for that day becomes a debt row for that day. Days the app never ran count as 0 done, so the full target becomes debt.

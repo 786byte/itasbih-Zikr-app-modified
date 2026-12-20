@@ -34,7 +34,7 @@ object BackupCodec {
 
     fun toJson(d: BackupData): String = JSONObject().apply {
         put("app", "Zikr Ring"); put("version", d.version); put("exportedAt", d.exportedAt)
-        put("zikr", arr(d.zikr) { JSONObject().put("id", it.id).put("name", it.name).put("target", it.target).put("position", it.position) })
+        put("zikr", arr(d.zikr) { JSONObject().put("id", it.id).put("name", it.name).put("target", it.target).put("position", it.position).put("arabic", it.arabic) })
         d.dayState?.let {
             put("dayState", JSONObject().put("date", it.date).put("counts", it.counts).put("extra", it.extra).put("lastRingCount", it.lastRingCount)
                 .put("needRingWrite", it.needRingWrite).put("ringZikrId", it.ringZikrId).put("ringTarget", it.ringTarget).put("writtenCount", it.writtenCount)
@@ -71,7 +71,7 @@ object BackupCodec {
         return BackupData(
             version = o.optInt("version", 1),
             exportedAt = o.optLong("exportedAt"),
-            zikr = o.list("zikr") { Zikr(it.getLong("id"), it.getString("name"), it.getInt("target"), it.getInt("position")) },
+            zikr = o.list("zikr") { Zikr(it.getLong("id"), it.getString("name"), it.getInt("target"), it.getInt("position"), it.optString("arabic", "")) },
             dayState = o.optJSONObject("dayState")?.let {
                 DayStateRow(0, it.getString("date"), it.getString("counts"), it.getInt("extra"), it.getInt("lastRingCount"),
                     it.getBoolean("needRingWrite"), it.getLong("ringZikrId"), it.getInt("ringTarget"), it.optInt("writtenCount", -1),

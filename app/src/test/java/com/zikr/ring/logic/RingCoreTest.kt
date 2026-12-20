@@ -215,9 +215,9 @@ class RingCoreTest {
     @Test fun manualEditsNeverMoveTheSavedCountOrWriteTheAppCount() {
         val r = FakeRing(one)
         r.connect(); r.tap(50)
-        r.take(r.core.adjust(1, 999))
+        r.take(r.core.setCount(1, 999, "Typed"))
         assertEquals(50, r.core.day.lastRingCount)
-        r.take(r.core.adjust(1, 1000)) // complete by hand -> zikr changes -> 0x39 with the ring's reading
+        r.take(r.core.setCount(1, 1000, "Typed")) // complete by hand -> zikr changes -> 0x39 with the ring's reading
         assertEquals(RingTask(2, 50, 1050), r.tasks.single().task)
         assertEquals(50, r.ringCount)
         assertTrue(r.vibrations.isEmpty())
@@ -272,5 +272,64 @@ class RingCoreTest {
         r.take(r.core.setLab(false))
         r.tap()
         assertEquals(11, r.count(1))
+    }
+
+    // ---- Set 0 / Set complete / Undo ----
+
+    @Test fun setCompleteFillsTheTargetSwitchesZikrAndWritesOnce() {
+        val r = FakeRing(plan)
+        r.connect(); r.tap(37)
+        r.take(r.core.setComplete(1))
+        assertEquals(listOf(100, 0, 0, 0), plan.map { r.count(it.id) })
+        assertEquals(listOf(RingTask(2, 37, 237)), r.tasks.map { it.task }) // the ring's own reading, not 100
+        assertEquals(37, r.core.day.lastRingCount)
+        assertEquals(37, r.ringCount)
+        r.tap()
+        assertEquals(1, r.count(2))
+        assertTrue(r.vibrations.isEmpty())
+    }
+
+    @Test fun setZeroThenUndo() {
+        val r = FakeRing(one)
+        r.connect(); r.tap(250)
+        r.take(r.core.setZero(1))
+        assertEquals(0, r.count(1))
+        assertEquals(250, r.core.day.lastRingCount)
+        assertTrue(r.tasks.isEmpty()) // the active zikr did not change
+        r.take(r.core.undo())
+        assertEquals(250, r.count(1))
+        r.take(r.core.undo()) // nothing more to undo
+        assertEquals(250, r.count(1))
+        r.tap()
+        assertEquals(251, r.count(1))
+    }
+
+    @Test fun undoSetCompleteGoesBackToTheSameZikr() {
+        val r = FakeRing(plan)
+        r.connect(); r.tap(37)
+        r.take(r.core.setComplete(1))
+        r.take(r.core.undo())
+        assertEquals(37, r.count(1))
+        assertEquals(RingTask(1, 37, 100), r.tasks.last().task)
+        r.tap()
+        assertEquals(38, r.count(1))
+    }
+
+    @Test fun setButtonsNeverVibrateOrMoveTheSavedCount() {
+        val r = FakeRing(plan)
+        r.connect(); r.tap(99)
+        r.take(r.core.setComplete(1)); r.take(r.core.setZero(1)); r.take(r.core.setCount(1, 99, "Typed")); r.take(r.core.undo())
+        assertTrue(r.vibrations.isEmpty())
+        assertEquals(99, r.core.day.lastRingCount)
+        assertTrue(r.tasks.all { it.task.current == 99 })
+    }
+
+    @Test fun undoIsNotKeptAcrossARestart() {
+        val r = FakeRing(one)
+        r.connect(); r.tap(10)
+        r.take(r.core.setZero(1))
+        r.restartApp()
+        r.take(r.core.undo())
+        assertEquals(0, r.count(1))
     }
 }

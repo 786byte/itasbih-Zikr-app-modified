@@ -41,9 +41,9 @@
             </intent-filter>
         </activity>
 
-        <!-- Widget's "Complete": a small confirm dialog -->
+        <!-- Widget Set 0 / Set complete: a small confirm dialog with Undo -->
         <activity
-            android:name=".widget.CompleteActivity"
+            android:name=".widget.SetActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""

@@ -215,14 +215,15 @@ class ZikrEngine(
         lock.withLock { apply(block()); save(); publish() }
     }
 
-    // ---- quick buttons (Home and the widget). Never touch lastRingCount, never vibrate ----
+    // ---- Set 0 / Set complete / typed number (Home and the widget). Never touch lastRingCount, never vibrate ----
 
-    suspend fun quickAdd(amount: Int) = run { ensureToday(); core.quickAdd(amount) }
-    suspend fun complete() = run { ensureToday(); core.complete() }
-    suspend fun undoQuick() = run { ensureToday(); core.undoQuick() }
+    suspend fun setZero(zikrId: Long) = run { ensureToday(); core.setZero(zikrId) }
+    suspend fun setComplete(zikrId: Long) = run { ensureToday(); core.setComplete(zikrId) }
+    suspend fun setCount(zikrId: Long, value: Int) = run { ensureToday(); core.setCount(zikrId, value, "Typed") }
+    suspend fun undo() = run { ensureToday(); core.undo() }
 
-    /** What Complete would add now (for the confirm dialog). */
-    suspend fun remaining(): Int { start(); loaded.await(); return lock.withLock { ZikrLogic.remaining(core.plan, core.day) } }
+    /** The plan and today's state once loaded (the widget's confirm dialog can start the app cold). */
+    suspend fun snapshot(): HomeState { start(); loaded.await(); return lock.withLock { HomeState(core.plan, core.day, core.synced) } }
 
     /** The ring's latest real reading in this connection (null = none yet). */
     val ringNow: Int? get() = core.ringNow
@@ -245,8 +246,6 @@ class ZikrEngine(
         core.setLab(on)
     }
 
-    /** Manual adjust from Home: set today's count of one zikr (the ring and its saved count are not touched). */
-    fun adjust(zikrId: Long, value: Int) = act { ensureToday(); core.adjust(zikrId, value) }
 
     /** Play button: recite this zikr now. */
     fun play(zikrId: Long) = act { ensureToday(); core.play(zikrId) }

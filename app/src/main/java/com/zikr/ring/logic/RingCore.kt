@@ -49,7 +49,7 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
     /** The ring's latest REAL reading in this connection (null = none yet). The only number 0x39 may carry. */
     var ringNow: Int? = null; private set
 
-    fun load(plan: List<PlanItem>, day: DayState) { this.plan = plan; this.day = day }
+    fun load(plan: List<PlanItem>, day: DayState) { this.plan = plan; this.day = day.copy(undo = emptyList()) } // Undo lasts 5 s, not across restarts
 
     private fun name(id: Long?) = plan.firstOrNull { it.id == id }?.name ?: "?"
 
@@ -153,50 +153,41 @@ class RingCore(private val clock: () -> Long = System::currentTimeMillis) {
     }
 
     /**
-     * Quick add by hand. Saved as manual_add events. Never changes lastRingCount, never vibrates; the ring gets a
-     * task (with its own latest reading) only if the active zikr changed.
+     * Set 0 / Set complete / a typed number, by hand. Only the app's count changes: never lastRingCount, never a
+     * count written into the ring, never a vibration. If the active zikr changes, the ring gets ONE 0x39 (with its
+     * own latest reading). The previous count is kept for Undo.
      */
-    fun quickAdd(amount: Int, label: String = "+$amount"): List<Effect> {
-        if (amount <= 0) return emptyList()
-        val before = day
-        val out = ZikrLogic.quickAdd(plan, day, amount)
-        day = out.state
-        val fx = mutableListOf<Effect>(Effect.Log("QUICK $label: ${out.credits.joinToString { "${it.amount} ${name(it.zikrId)}" }} (lastRingCount stays ${day.lastRingCount}, no vibration)"))
-        out.credits.forEach { c ->
-            val old = c.zikrId?.let { before.countOf(it) } ?: before.extra
-            fx += Effect.Event("manual_add", "$label: $old -> ${old + c.amount}", ringCount = day.lastRingCount, zikrId = c.zikrId, zikrName = c.zikrId?.let { name(it) } ?: "(extra)", amount = c.amount)
-        }
-        return fx + writeTask()
-    }
-
-    /** Complete: adds exactly what is left of the active zikr's daily target, so the next zikr starts. */
-    fun complete(): List<Effect> = quickAdd(ZikrLogic.remaining(plan, day), "Complete")
-
-    /** Undo last quick add / Complete. */
-    fun undoQuick(): List<Effect> {
-        val undo = day.undo
-        if (undo.isEmpty()) return emptyList()
-        val before = day
-        day = ZikrLogic.undoQuick(plan, day)
-        val fx = mutableListOf<Effect>(Effect.Log("UNDO: ${undo.joinToString { "-${it.amount} ${name(it.zikrId)}" }}"))
-        undo.forEach { c ->
-            val old = c.zikrId?.let { before.countOf(it) } ?: before.extra
-            val new = c.zikrId?.let { day.countOf(it) } ?: day.extra
-            fx += Effect.Event("manual_add", "undo: $old -> $new", ringCount = day.lastRingCount, zikrId = c.zikrId, zikrName = c.zikrId?.let { name(it) } ?: "(extra)", amount = new - old)
-        }
-        return fx + writeTask()
-    }
-
-    /** Manual edit of today's count. Never changes lastRingCount, never vibrates. */
-    fun adjust(zikrId: Long, value: Int, kind: String = "manual_adjust"): List<Effect> {
+    fun setCount(zikrId: Long, value: Int, label: String): List<Effect> {
+        val z = plan.firstOrNull { it.id == zikrId } ?: return emptyList()
         val old = day.countOf(zikrId)
-        day = ZikrLogic.setCount(plan, day, zikrId, value)
+        day = ZikrLogic.setCount(plan, day, zikrId, value).copy(undo = listOf(Credit(zikrId, old)))
         val new = day.countOf(zikrId)
-        if (new == old) return emptyList()
         return listOf(
-            Effect.Event(kind, "$old -> $new", ringCount = day.lastRingCount, zikrId = zikrId, zikrName = name(zikrId), amount = new - old),
-            Effect.Log("Manual ${name(zikrId)}: $old -> $new (lastRingCount stays ${day.lastRingCount})"),
+            Effect.Event("manual_set", "$label: $old -> $new", ringCount = day.lastRingCount, zikrId = zikrId, zikrName = z.name, amount = new - old),
+            Effect.Log("$label ${z.name}: $old -> $new (lastRingCount stays ${day.lastRingCount}, nothing written to the ring's count, no vibration)"),
         ) + writeTask()
+    }
+
+    fun setZero(zikrId: Long) = setCount(zikrId, 0, "Set 0")
+    fun setComplete(zikrId: Long): List<Effect> {
+        val target = plan.firstOrNull { it.id == zikrId }?.target ?: return emptyList()
+        return setCount(zikrId, target, "Set complete")
+    }
+
+    /** Undo the last Set 0 / Set complete / typed number: the count goes back to what it was. */
+    fun undo(): List<Effect> {
+        val u = day.undo
+        if (u.isEmpty()) return emptyList()
+        val fx = mutableListOf<Effect>()
+        for (c in u) {
+            val id = c.zikrId ?: continue
+            val old = day.countOf(id)
+            day = ZikrLogic.setCount(plan, day, id, c.amount)
+            fx += Effect.Event("manual_set", "undo: $old -> ${c.amount}", ringCount = day.lastRingCount, zikrId = id, zikrName = name(id), amount = c.amount - old)
+            fx += Effect.Log("UNDO ${name(id)}: $old -> ${c.amount}")
+        }
+        day = day.copy(undo = emptyList())
+        return fx + writeTask()
     }
 
     fun setLab(on: Boolean): List<Effect> {

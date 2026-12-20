@@ -75,10 +75,6 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
             }
         }
 
-        SectionCard("Quick buttons", "The +N buttons on Home and the widget. They change only the app's count, never the ring.") {
-            QuickAmountsSetting(app)
-        }
-
         SectionCard("Hijri date adjustment", "Dates are Hijri everywhere. The day still changes at midnight.") {
             HijriSetting(app)
         }

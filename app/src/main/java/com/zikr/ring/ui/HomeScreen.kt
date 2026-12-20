@@ -1,6 +1,7 @@
 package com.zikr.ring.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,7 +57,7 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
     val active = ZikrLogic.activeIndex(plan, day)
     val cs = MaterialTheme.colorScheme
     val payMode by app.engine.payMode.collectAsStateWithLifecycle()
-    var adjusting by remember { mutableStateOf<PlanItem?>(null) }
+    val ctl = rememberSetController()
 
     Box(modifier.background(Brush.verticalGradient(0f to cs.primaryContainer.copy(alpha = 0.55f), 0.45f to cs.background))) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
@@ -111,18 +112,19 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
                         Text(z.name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                         Spacer(Modifier.height(12.dp))
                         ProgressRing(c.toFloat() / z.target, 260.dp) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(Modifier.clickable { ctl.typing = z }, horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("$c", style = CountStyle, color = cs.primary)
                                 Text("of ${z.target}", style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant)
                             }
                         }
                         Spacer(Modifier.height(8.dp))
                         Text("${z.target - c} to go", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                        QuickButtons(app, home, Modifier.padding(top = 12.dp))
+                        SetButtons(z, c, ctl, Modifier.padding(top = 12.dp))
                     }
                 }
             }
 
+            UndoBar(app, ctl, Modifier.padding(vertical = 4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                 Text("TODAY'S PLAN", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
                 TextButton(onClick = openPlan) { Text("Edit plan") }
@@ -132,7 +134,7 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
                 val done = c >= z.target
                 val isActive = z.id == plan.getOrNull(active)?.id
                 Card(
-                    onClick = { if (!drag.justDragged()) adjusting = z },
+                    onClick = { if (!drag.justDragged()) ctl.typing = z },
                     modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = if (isActive) cs.primaryContainer.copy(alpha = 0.45f).compositeOver(cs.surface) else cs.surfaceContainerLow),
@@ -148,6 +150,7 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
                             }
                             Spacer(Modifier.height(8.dp))
                             Bar(if (z.target > 0) c.toFloat() / z.target else 1f, if (done) cs.secondary else cs.primary)
+                            SetButtons(z, c, ctl, Modifier.padding(top = 8.dp))
                         }
                         if (!done && !isActive) IconButton(onClick = { app.engine.play(z.id) }, modifier = Modifier.padding(start = 4.dp)) {
                             Icon(Icons.Filled.PlayArrow, "Recite ${z.name} now", tint = cs.primary)
@@ -158,47 +161,11 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.Center) {
                 Text(
-                    "▶ = recite that zikr now · Tap a zikr to adjust its count · Long-press to reorder · Resets at midnight (Asia/Dhaka) · $APP_VERSION",
+                    "▶ = recite that zikr now · Tap a count to type a number · Long-press to reorder · Resets at midnight (Asia/Dhaka) · $APP_VERSION",
                     style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                 )
             }
         }
     }
-    adjusting?.let { z -> AdjustDialog(z, day.countOf(z.id), onDismiss = { adjusting = null }) { v -> app.engine.adjust(z.id, v) } }
+    SetDialogs(app, ctl) { day.countOf(it) }
 }
-
-/** +1 / -1 / set / reset of today's count. Only the app's count changes, never the ring. */
-@Composable
-fun AdjustDialog(z: PlanItem, current: Int, onDismiss: () -> Unit, set: (Int) -> Unit) {
-    var text by remember { mutableStateOf(current.toString()) }
-    var confirmReset by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(z.name) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Today: $current / ${z.target}", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { set(current - 1); onDismiss() }, enabled = current > 0, modifier = Modifier.weight(1f)) { Text("−1") }
-                    FilledTonalButton(onClick = { set(current + 1); onDismiss() }, modifier = Modifier.weight(1f)) { Text("+1") }
-                }
-                OutlinedTextField(
-                    text, { text = it.filter(Char::isDigit).take(7) }, label = { Text("Set count to…") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth()) { Text("Reset to 0") }
-                Text("Only the app's count changes. The ring keeps its own number; new taps are still counted.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        confirmButton = { TextButton(enabled = text.toIntOrNull() != null, onClick = { set(text.toInt()); onDismiss() }) { Text("Set") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-    if (confirmReset) AlertDialog(
-        onDismissRequest = { confirmReset = false },
-        title = { Text("Reset ${z.name} to 0?") },
-        text = { Text("Today's count $current becomes 0. This is saved in the log.") },
-        confirmButton = { TextButton(onClick = { set(0); confirmReset = false; onDismiss() }) { Text("Reset") } },
-        dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
-    )
-}
-

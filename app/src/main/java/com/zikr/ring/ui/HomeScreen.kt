@@ -60,12 +60,13 @@ fun HomeScreen(app: App, modifier: Modifier, requestBt: (() -> Unit)?, openPlan:
 
     Box(modifier.background(Brush.verticalGradient(0f to cs.primaryContainer.copy(alpha = 0.55f), 0.45f to cs.background))) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
-            ScreenHeader("Zikr Ring", "Today · ${day.date}") {
+            ScreenHeader("Zikr Ring") {
                 Column(horizontalAlignment = Alignment.End) {
                     StatusPill(conn, null)
                     TextButton(onClick = openLab) { Text("Lab / log") }
                 }
             }
+            HijriDate(runCatching { java.time.LocalDate.parse(day.date) }.getOrElse { java.time.LocalDate.now(com.zikr.ring.logic.DHAKA) }, Modifier.padding(bottom = 8.dp))
             battery?.let { b ->
                 val low = b <= 25
                 Pill("Ring battery $b%", dot = if (low) Palette.Bad else Palette.Ok)

@@ -40,15 +40,15 @@ class BackupCodecTest {
 
     @Test fun csvHasHeaderAndQuotes() {
         val csv = BackupCodec.csv(sample.events) { "T$it" }.lines()
-        assertEquals("time,day,kind,ring_count,zikr,amount,note", csv[0])
-        assertEquals("T5,2026-12-03,manual_adjust,903,\"Astaghfirullah Lazim\",-50,\"950 -> 900\"", csv[1])
-        assertTrue(csv[2].startsWith("T6,2026-12-03,event,,"))
+        assertEquals("time,hijri_date,day,kind,ring_count,zikr,amount,note", csv[0])
+        assertEquals("T5,\"23 Jumada al-Thani 1448\",2026-12-03,manual_adjust,903,\"Astaghfirullah Lazim\",-50,\"950 -> 900\"", csv[1])
+        assertTrue(csv[2].startsWith("T6,\"23 Jumada al-Thani 1448\",2026-12-03,event,,"))
     }
 
     @Test fun csvHasTheDatedDebtRows() {
         val csv = BackupCodec.csv(sample.events, sample.debts) { "T$it" }.lines()
-        assertTrue(csv.contains("T123,2026-12-02,debt_shortfall,,\"Astaghfirullah Lazim\",100,\"\""))
-        assertTrue(csv.contains("T456,2026-12-03,debt_extra,,\"Astaghfirullah Lazim\",-40,\"x\""))
+        assertTrue(csv.contains("T123,\"22 Jumada al-Thani 1448\",2026-12-02,debt_shortfall,,\"Astaghfirullah Lazim\",100,\"\""))
+        assertTrue(csv.contains("T456,\"23 Jumada al-Thani 1448\",2026-12-03,debt_extra,,\"Astaghfirullah Lazim\",-40,\"x\""))
     }
 
     @Test fun jsonKeepsDebtRowsAndEvents() {

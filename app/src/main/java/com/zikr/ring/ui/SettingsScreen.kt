@@ -79,6 +79,10 @@ fun SettingsScreen(app: App, modifier: Modifier, openLab: () -> Unit, openPlan: 
             QuickAmountsSetting(app)
         }
 
+        SectionCard("Hijri date adjustment", "Dates are Hijri everywhere. The day still changes at midnight.") {
+            HijriSetting(app)
+        }
+
         SectionCard("Today reminder", "A notification in the evening if today's checklist is not complete.") {
             var on by remember { mutableStateOf(app.prefs.reminderOn) }
             var minutes by remember { mutableStateOf(app.prefs.reminderMinutes) }

@@ -56,6 +56,7 @@ class App : Application() {
         ) {
             override fun onInvalidated(tables: Set<String>) = Backup.schedule(this@App)
         })
+        com.zikr.ring.ui.HijriState.load(this)
         // Widgets: redraw when what they show changes (a ring count, a quick add, a new day, the battery).
         scope.launch {
             engine.home.map { h -> Triple(h.day.counts, h.day.date, h.plan) to h.day.undo.isEmpty() }.distinctUntilChanged()

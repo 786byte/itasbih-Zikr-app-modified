@@ -21,6 +21,10 @@ class Prefs(ctx: Context) {
     var lastBattery: Int
         get() = sp.getInt("lastBattery", -1)
         set(v) = sp.edit().putInt("lastBattery", v).apply()
+    /** Hijri date adjustment for the local moon sighting, −2..+2 days. */
+    var hijriOffset: Int
+        get() = sp.getInt("hijriOffset", 0)
+        set(v) = sp.edit().putInt("hijriOffset", v.coerceIn(-2, 2)).apply()
     var deviceName: String?
         get() = sp.getString("name", null)
         set(v) = sp.edit().putString("name", v).apply()
@@ -96,7 +100,7 @@ class Prefs(ctx: Context) {
         "vibrations" to vibrations, "brightness" to brightness, "taskVib" to taskVib,
         "reminderOn" to reminderOn, "reminderMinutes" to reminderMinutes,
         "countExtraToDebt" to countExtraToDebt, "debtStart" to debtStart, "lastClosedDay" to lastClosedDay,
-        "quickAmounts" to quickAmounts.joinToString(","),
+        "quickAmounts" to quickAmounts.joinToString(","), "hijriOffset" to hijriOffset,
     )
 
     fun import(m: Map<String, Any?>) {
@@ -108,6 +112,7 @@ class Prefs(ctx: Context) {
         (m["countExtraToDebt"] as? Boolean)?.let { countExtraToDebt = it }
         (m["debtStart"] as? String)?.let { debtStart = it }
         (m["lastClosedDay"] as? String)?.let { lastClosedDay = it }
+        (m["hijriOffset"] as? Number)?.let { hijriOffset = it.toInt() }
         (m["quickAmounts"] as? String)?.let { q -> quickAmounts = q.split(',').mapNotNull { it.trim().toIntOrNull() } }
     }
 }

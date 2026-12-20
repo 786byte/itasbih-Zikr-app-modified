@@ -29,7 +29,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zikr.ring.logic.Checklist
 import java.time.LocalDate
-import java.time.YearMonth
 
 /** Simple bar chart. Bars reaching [target] use [doneColor]. A dashed line marks the target. */
 @Composable
@@ -72,10 +71,10 @@ fun LineChart(values: List<Int>, color: Color, modifier: Modifier = Modifier, he
 
 /** Month calendar: each day coloured by worship completion (0..1); the week starts on Saturday. */
 @Composable
-fun HeatCalendar(month: YearMonth, today: LocalDate, score: (LocalDate) -> Float?) {
+fun HeatCalendar(monthDays: List<LocalDate>, today: LocalDate, dayNumber: (LocalDate) -> Int, score: (LocalDate) -> Float?) {
     val cs = MaterialTheme.colorScheme
-    val lead = Checklist.WEEK.indexOf(month.atDay(1).dayOfWeek)
-    val cells = List(lead) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }
+    val lead = monthDays.firstOrNull()?.let { Checklist.WEEK.indexOf(it.dayOfWeek) } ?: 0
+    val cells = List(lead) { null } + monthDays
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Checklist.WEEK.forEach { Text(it.name.take(2).lowercase().replaceFirstChar(Char::uppercase), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant) }
@@ -91,7 +90,7 @@ fun HeatCalendar(month: YearMonth, today: LocalDate, score: (LocalDate) -> Float
                     }
                     Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(bg), contentAlignment = Alignment.Center) {
                         if (d != null) Text(
-                            "${d.dayOfMonth}", style = MaterialTheme.typography.labelSmall,
+                            "${dayNumber(d)}", style = MaterialTheme.typography.labelSmall,
                             color = if ((s ?: 0f) > 0.55f) cs.onPrimary else cs.onSurfaceVariant,
                         )
                     }

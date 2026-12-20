@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zikr.ring.App
+import com.zikr.ring.logic.Hijri
 import com.zikr.ring.data.DebtRow
 import com.zikr.ring.logic.DebtLogic
 import com.zikr.ring.logic.PlanItem
@@ -52,7 +53,7 @@ import java.time.format.DateTimeFormatter
 private enum class DebtAction(val title: String, val label: String) { Pay("Pay debt", "Amount to pay"), Edit("Set total debt", "Total debt") }
 
 private val dayFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
-private fun dayLabel(d: String) = runCatching { LocalDate.parse(d).format(dayFmt) }.getOrDefault(d)
+private fun dayLabel(d: String) = hijriShort(d)
 
 /** Qaza debt: total of all zikr, then one card per zikr with its dated rows. Every change is an event. */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -79,6 +80,9 @@ fun DebtScreen(app: App, modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
         ScreenHeader("Debt (Qaza)", "A day's shortfall is added at midnight")
         SectionCard("Total debt, all zikr") {
+            val months = rows.filter { it.amount > 0 && it.kind in DebtLogic.DATED }
+                .groupBy { Hijri.of(it.day, HijriState.offset)?.ym }.filterKeys { it != null }
+                .mapValues { e -> e.value.sumOf { it.amount } }.toSortedMap(compareByDescending { it })
             Text("$totalAll", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold,
                 color = if (totalAll == 0) Palette.Ok else MaterialTheme.colorScheme.primary)
             if (zikr.size > 1) Text(
@@ -86,6 +90,12 @@ fun DebtScreen(app: App, modifier: Modifier) {
                     .ifEmpty { "No debt" },
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (months.isNotEmpty()) {
+                Text("Added by Hijri month", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                months.entries.take(6).forEach { (m, n) ->
+                    Row(Modifier.fillMaxWidth()) { Text(m!!.label(), Modifier.weight(1f)); Text("$n", fontWeight = FontWeight.SemiBold) }
+                }
+            }
         }
 
         zikr.forEach { z ->
@@ -126,9 +136,14 @@ fun DebtScreen(app: App, modifier: Modifier) {
                 else {
                     Text("Debt by day · tap a row to change or delete it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val shown = if (z.id in showAll) dated else dated.take(7)
-                    shown.forEach { r ->
-                        HorizontalDivider()
-                        DatedRow(r, left[r.id] ?: 0) { editing = r }
+                    val monthTotals = dated.groupBy { Hijri.of(it.day, HijriState.offset)?.ym }.mapValues { e -> e.value.sumOf { left[it.id] ?: 0 } }
+                    shown.groupBy { Hijri.of(it.day, HijriState.offset)?.ym }.forEach { (m, list) ->
+                        Text("${m?.label() ?: "?"} · ${monthTotals[m] ?: 0} left", Modifier.padding(top = 8.dp),
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+                        list.forEach { r ->
+                            HorizontalDivider()
+                            DatedRow(r, left[r.id] ?: 0) { editing = r }
+                        }
                     }
                     if (dated.size > 7) TextButton(onClick = { showAll = if (z.id in showAll) showAll - z.id else showAll + z.id }) {
                         Text(if (z.id in showAll) "Show fewer" else "Show all ${dated.size} days")

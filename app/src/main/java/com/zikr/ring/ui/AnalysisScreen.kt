@@ -34,11 +34,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zikr.ring.App
+import com.zikr.ring.logic.Hijri
 import com.zikr.ring.logic.DHAKA
 import com.zikr.ring.logic.Stats
 import java.time.LocalDate
-import java.time.YearMonth
-import java.time.format.DateTimeFormatter
 
 private val RANGES = listOf("7 days" to 7, "30 days" to 30, "90 days" to 90, "All" to null)
 
@@ -52,7 +51,8 @@ fun AnalysisScreen(app: App, modifier: Modifier) {
     val todos by w.todosFlow().collectAsStateWithLifecycle(emptyList())
     val home by app.engine.home.collectAsStateWithLifecycle()
     var rangeIdx by rememberSaveable { mutableStateOf(0) }
-    var month by remember { mutableStateOf(YearMonth.now(DHAKA)) }
+    val thisMonth = hijri(LocalDate.now(DHAKA)).ym
+    var month by remember(thisMonth) { mutableStateOf(thisMonth) }
     val cs = MaterialTheme.colorScheme
 
     val today = LocalDate.now(DHAKA)
@@ -61,24 +61,23 @@ fun AnalysisScreen(app: App, modifier: Modifier) {
     val days = Stats.days(today, RANGES[rangeIdx].second, firstDay)
     val zikrByDay = zikrRows.groupBy { it.day }
     val checksByDay = checks.groupBy { it.day }
-    val fmt = DateTimeFormatter.ofPattern("d MMM")
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
-        ScreenHeader("Analysis", "Since ${firstDay.format(fmt)} · everything stays on this phone")
+        ScreenHeader("Analysis", "Since ${hijri(firstDay).short()} · everything stays on this phone")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             RANGES.forEachIndexed { i, (label, _) -> StatusChip(label, cs.primary, rangeIdx == i, Modifier.weight(1f)) { rangeIdx = i } }
         }
 
         // Prayer
         val week = Stats.prayers(prayers, Stats.days(today, 7, firstDay))
-        val monthDays = Stats.days(today, today.dayOfMonth, firstDay)
+        val monthDays = Hijri.days(thisMonth, HijriState.offset).filter { !it.isAfter(today) && !it.isBefore(firstDay) }
         val mon = Stats.prayers(prayers, monthDays)
         val streak = Stats.streak(Stats.days(today, null, firstDay), Stats.allFive(prayers))
         SectionCard("Prayer") {
             Row(Modifier.fillMaxWidth()) {
                 Text("", Modifier.weight(1.3f))
                 Text("Last 7 days", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End)
-                Text("This month", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End)
+                Text(thisMonth.name, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End)
             }
             listOf(
                 Triple("Prayed", "${week.prayedPct}%", "${mon.prayedPct}%"),
@@ -105,7 +104,7 @@ fun AnalysisScreen(app: App, modifier: Modifier) {
         val minutes = days.sumOf { prayers[it.toString()]?.quranMinutes ?: 0 }
         SectionCard("Quran") {
             Row {
-                Metric("$quranMonth", "Days read this month", Modifier.weight(1f), cs.primary)
+                Metric("$quranMonth", "Days read in ${thisMonth.name}", Modifier.weight(1f), cs.primary)
                 Metric("${qStreak.current}", "Current streak", Modifier.weight(1f))
                 Metric("$pages", "Pages (${RANGES[rangeIdx].first.lowercase()})", Modifier.weight(1f))
             }
@@ -118,8 +117,16 @@ fun AnalysisScreen(app: App, modifier: Modifier) {
                 BarChart(z.values, z.target, cs.secondary.copy(alpha = 0.6f), cs.primary)
                 Row {
                     Metric("${z.average}", "Average per day", Modifier.weight(1f))
-                    Metric(z.best?.second?.toString() ?: "–", z.best?.let { "Best day (${it.first.format(fmt)})" } ?: "Best day", Modifier.weight(1f))
+                    Metric(z.best?.second?.toString() ?: "–", z.best?.let { "Best day (${hijri(it.first).short()})" } ?: "Best day", Modifier.weight(1f))
                     Metric("${z.values.count { it >= z.target }}/${z.values.size}", "Days complete", Modifier.weight(1f))
+                }
+                val perMonth = zikrRows.filter { it.zikrId == z.zikrId }.groupBy { hijri(LocalDate.parse(it.day)).ym }
+                    .mapValues { e -> e.value.sumOf { it.done } }.toSortedMap(compareByDescending { it })
+                if (perMonth.isNotEmpty()) {
+                    Text("By Hijri month", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                    perMonth.entries.take(4).forEach { (m, n) ->
+                        Row(Modifier.fillMaxWidth()) { Text(m.label(), Modifier.weight(1f)); Text("$n", fontWeight = FontWeight.SemiBold) }
+                    }
                 }
             }
         }
@@ -135,11 +142,11 @@ fun AnalysisScreen(app: App, modifier: Modifier) {
 
         SectionCard("Worship calendar", "Prayers, Quran, zikr and to-do together") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { month = month.minusMonths(1) }) { Icon(Icons.Filled.KeyboardArrowLeft, "Previous month") }
-                Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")), Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = { month = month.plusMonths(1) }, enabled = month < YearMonth.now(DHAKA)) { Icon(Icons.Filled.KeyboardArrowRight, "Next month") }
+                IconButton(onClick = { month = month.plus(-1) }) { Icon(Icons.Filled.KeyboardArrowLeft, "Previous month") }
+                Text(month.label(), Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+                IconButton(onClick = { month = month.plus(1) }, enabled = month < thisMonth) { Icon(Icons.Filled.KeyboardArrowRight, "Next month") }
             }
-            HeatCalendar(month, today) { d ->
+            HeatCalendar(Hijri.days(month, HijriState.offset), today, { hijri(it).day }) { d ->
                 if (d.isBefore(firstDay)) null else Stats.dayScore(d, prayers, zikrByDay, checksByDay, todos.size)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -112,10 +112,7 @@ fun TodayScreen(app: App, modifier: Modifier, openDuas: () -> Unit) {
         Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { dateStr = date.minusDays(1).toString() }) { Icon(Icons.Filled.KeyboardArrowLeft, "Previous day") }
-                Text(
-                    date.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy")) + if (date == today) " · today" else "",
-                    Modifier.weight(1f).clickable { pickDate = true }, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold,
-                )
+                HijriDate(date, Modifier.weight(1f).clickable { pickDate = true }.padding(vertical = 4.dp), center = true, suffix = if (date == today) " · today" else "")
                 IconButton(onClick = { dateStr = date.plusDays(1).toString() }, enabled = date < today) { Icon(Icons.Filled.KeyboardArrowRight, "Next day") }
             }
         }

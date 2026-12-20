@@ -105,13 +105,14 @@ object BackupCodec {
      * Count log CSV: time, day, kind, ring_count, zikr, amount, note. The dated debt ledger follows the events,
      * one line per debt row with kind "debt_<kind>" (debt_shortfall, debt_payment, …) and the day it is for.
      */
-    fun csv(events: List<CountLog>, debts: List<DebtRow> = emptyList(), formatTime: (Long) -> String): String = buildString {
-        appendLine("time,day,kind,ring_count,zikr,amount,note")
+    fun csv(events: List<CountLog>, debts: List<DebtRow> = emptyList(), hijriOffset: Int = 0, formatTime: (Long) -> String): String = buildString {
+        fun h(day: String) = q(com.zikr.ring.logic.Hijri.of(day, hijriOffset)?.label() ?: "")
+        appendLine("time,hijri_date,day,kind,ring_count,zikr,amount,note")
         events.forEach {
-            appendLine(listOf(formatTime(it.time), it.day, it.kind, it.ringCount?.toString() ?: "", q(it.zikrName ?: ""), it.amount.toString(), q(it.note ?: "")).joinToString(","))
+            appendLine(listOf(formatTime(it.time), h(it.day), it.day, it.kind, it.ringCount?.toString() ?: "", q(it.zikrName ?: ""), it.amount.toString(), q(it.note ?: "")).joinToString(","))
         }
         debts.forEach {
-            appendLine(listOf(formatTime(it.time), it.day, "debt_${it.kind}", "", q(it.zikrName), it.amount.toString(), q(it.note ?: "")).joinToString(","))
+            appendLine(listOf(formatTime(it.time), h(it.day), it.day, "debt_${it.kind}", "", q(it.zikrName), it.amount.toString(), q(it.note ?: "")).joinToString(","))
         }
     }
 

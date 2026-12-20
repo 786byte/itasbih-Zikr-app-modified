@@ -19,7 +19,7 @@ object FreshStart {
         val stamp = java.time.LocalDateTime.now().toString().take(16).replace(':', '-')
         val name = "zikr-ring-before-fresh-start-$stamp.json"
         File(Backup.localDir(app), name).writeText(BackupCodec.toJson(data))
-        File(Backup.localDir(app), name.replace(".json", ".csv")).writeText(Backup.csv(data.events, data.debts))
+        File(Backup.localDir(app), name.replace(".json", ".csv")).writeText(Backup.csv(data.events, data.debts, app.prefs.hijriOffset))
         runCatching { Backup.run(app) } // the chosen backup location also gets the last full copy
         val t = today()
         app.engine.freshStart {

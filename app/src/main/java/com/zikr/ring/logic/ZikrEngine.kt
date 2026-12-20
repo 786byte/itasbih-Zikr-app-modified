@@ -30,8 +30,6 @@ data class HomeState(
     val plan: List<PlanItem> = emptyList(),
     val day: DayState = DayState(date = today()),
     val synced: Boolean = false,
-    /** Last catch-up summary ("Offline: … credited"), until dismissed. */
-    val notice: String? = null,
 )
 
 /**
@@ -56,7 +54,6 @@ class ZikrEngine(
 
     private val _home = MutableStateFlow(HomeState())
     val home: StateFlow<HomeState> = _home
-    private var notice: String? = null
 
     /** Lab mode: counts are shown but not credited to the plan. */
     private val _labMode = MutableStateFlow(false)
@@ -66,8 +63,6 @@ class ZikrEngine(
 
     /** Called after the day changed (used to start a backup). */
     var onNewDay: (() -> Unit)? = null
-    /** Called with a catch-up summary (used for a notification when the app is in the background). */
-    var onCatchUp: ((String) -> Unit)? = null
 
     /** Pay-debt mode: ring counts go to this zikr's debt (-1 = off). */
     private val _payMode = MutableStateFlow(prefs.payDebtZikrId)
@@ -126,14 +121,14 @@ class ZikrEngine(
         if (prefs.sendBindToken) conn.send(Cmd.BIND, Protocol.BIND_TOKEN)
         for ((cmd, payload) in Protocol.initCommands(System.currentTimeMillis() / 1000)) conn.send(cmd, payload)
         if (prefs.brightness >= 0) conn.send(Cmd.BRIGHTNESS, Protocol.brightnessPayload(prefs.brightness))
-        log.add("Connect commands sent (no 0x39, no 0x04). Waiting for the ring's count (next 0x33)")
+        log.add("Connect commands sent (no 0x39, no 0x04)")
     }
 
     private suspend fun onFrame(f: Frame) {
         when (f.cmd) {
             Cmd.TAP -> Protocol.tapCount(f.payload)?.let { onCount(it, Protocol.tapTime(f.payload)) }
             Cmd.RESET_BEFORE -> lock.withLock { apply(core.handResetBefore(Protocol.resetCount(f.payload))); save(); publish() }
-            Cmd.RESET_AFTER -> lock.withLock { apply(core.handResetAfter()) }
+            Cmd.RESET_AFTER -> lock.withLock { apply(core.handResetAfter(Protocol.resetCount(f.payload))); save(); publish() }
         }
     }
 
@@ -148,27 +143,6 @@ class ZikrEngine(
             apply(core.ringCount(ringCount, payMode(), ts))
             _labCount.value = core.labCount
             save(); publish()
-        }
-        if (core.inWindow) scheduleSettle()
-    }
-
-    private var settleJob: Job? = null
-
-    /** Connect window: when the ring is quiet, use only its highest reading. */
-    private fun scheduleSettle() {
-        if (settleJob?.isActive == true) return
-        settleJob = scope.launch {
-            while (true) {
-                delay(250)
-                val done = lock.withLock {
-                    when {
-                        !core.inWindow -> true
-                        core.settleDue() -> { apply(core.settle(payMode())); save(); publish(); true }
-                        else -> false
-                    }
-                }
-                if (done) break
-            }
         }
     }
 
@@ -194,7 +168,6 @@ class ZikrEngine(
             is Effect.PayDebt -> debts.pay(e.zikrId, e.name, e.amount, kind = "pay_mode")
             Effect.PayModeOff -> setPayModeLocked(-1)
             is Effect.PayExtra -> debts.payExtra(e.amount).let { if (it > 0) log.add("$it extra counts paid the oldest debt") }
-            is Effect.CatchUp -> { log.add(e.summary); notice = e.summary; onCatchUp?.invoke(e.summary) }
         }
     }
 
@@ -269,8 +242,6 @@ class ZikrEngine(
     /** A ring was chosen in Settings. Only a DIFFERENT ring clears the saved count; the same ring keeps it. */
     fun ringChanged(sameRing: Boolean) = act { if (sameRing) listOf(Effect.Log("Same ring chosen again: lastRingCount ${core.day.lastRingCount} kept")) else core.ringChanged() }
 
-    fun dismissNotice() { notice = null; publish() }
-
     /** Saves a new zikr order (drag and drop). Counts are kept; the ring gets the new active zikr's task. */
     fun reorder(ids: List<Long>) {
         scope.launch { db.withTransaction { ids.forEachIndexed { i, id -> dao.setPosition(id, i) } } }
@@ -299,5 +270,5 @@ class ZikrEngine(
         if (core.plan.isNotEmpty()) db.worship().saveZikrDays(core.plan.map { ZikrDay(day.date, it.id, it.name, day.countOf(it.id), it.target) })
     }
 
-    private fun publish() { _home.value = HomeState(core.plan, core.day, core.synced, notice) }
+    private fun publish() { _home.value = HomeState(core.plan, core.day, core.synced) }
 }

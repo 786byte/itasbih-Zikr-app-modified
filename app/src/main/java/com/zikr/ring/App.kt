@@ -33,7 +33,6 @@ class App : Application() {
     val engine by lazy {
         ZikrEngine(db, prefs, conn, log, scope, debts).also {
             it.onNewDay = { Backup.now(this) }
-            it.onCatchUp = { text -> if (visible == 0) Notices.catchUp(this, text) }
         }
     }
 
